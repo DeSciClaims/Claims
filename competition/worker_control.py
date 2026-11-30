@@ -44,6 +44,17 @@ GUEST_PYTHON = "/opt/claims-worker/venv/bin/python"
 WHEELHOUSE = "/opt/claims-worker/wheelhouse"
 MODEL_ARTIFACTS_PATH: str | None = None
 TOKENIZER_CACHE_PATH: str | None = None
+THREAD_ENVIRONMENT_NAMES=('DOCLING_NUM_THREADS','OMP_NUM_THREADS','MKL_NUM_THREADS',
+                          'OPENBLAS_NUM_THREADS','OPENCV_FOR_THREADS_NUM')
+
+
+def thread_environment(config):
+    """Reviewed defaults only; packages retain control of their own thread use."""
+    value=config.get('default_cpu_threads')
+    if value is None:return []
+    if type(value)is not int or not 1<=value<=128:
+        raise ValueError('Worker thread defaults must fit the 128-task sandbox')
+    return [name+'='+str(value)for name in THREAD_ENVIRONMENT_NAMES]
 
 
 def load_config(path: Path = CONFIG_PATH, *, require_root_owned: bool = True) -> dict[str, Any]:
@@ -59,10 +70,12 @@ def load_config(path: Path = CONFIG_PATH, *, require_root_owned: bool = True) ->
     config = json.loads(body)
     fields = {"schema_version", "inference_base_url", "gateway_ip", "gateway_port"}
     if (not isinstance(config, dict) or config.get("schema_version") not in {CONTROL_SCHEMA, SCHEMA}
-        or set(config) != fields | (FIELDS if config["schema_version"] == SCHEMA else set())):
+        or set(config)-({'default_cpu_threads'}if config.get('schema_version')==SCHEMA else set())
+            != fields | (FIELDS if config["schema_version"] == SCHEMA else set())):
         raise ValueError("worker control configuration is malformed")
     if config["schema_version"] == SCHEMA:
         validate_capacity_config(config)
+        thread_environment(config)
     url = config["inference_base_url"]
     ip = config["gateway_ip"]
     port = config["gateway_port"]
@@ -305,6 +318,7 @@ def _run_once_locked(stream: BinaryIO, config: dict[str, Any], *, slot: int | No
             "REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt",
             *(["DOCLING_ARTIFACTS_PATH=" + MODEL_ARTIFACTS_PATH] if MODEL_ARTIFACTS_PATH else []),
             *(["TIKTOKEN_CACHE_DIR=" + TOKENIZER_CACHE_PATH] if TOKENIZER_CACHE_PATH else []),
+            *thread_environment(config),
             GUEST_PYTHON, "-m", "competition.worker_guest",
             "--input-dir", str(inputs), "--result-dir", str(results),
             "--wheelhouse", WHEELHOUSE,
@@ -334,6 +348,8 @@ def _run_once_locked(stream: BinaryIO, config: dict[str, Any], *, slot: int | No
         denied = _denied_during_job(denied_before, _firewall_counters(miner_uid, config))
         log_path = results / "worker.log"
         log = _limited_read(log_path, MAX_LOG_BYTES, miner_uid) if log_path.exists() or log_path.is_symlink() else b""
+        if config.get('default_cpu_threads') is not None:
+            log=('[worker thread defaults] '+' '.join(thread_environment(config))+'\n').encode()+log
         if denied:
             summary: dict[str, Any] = {"status": "security_violation", "artifact": None,
                                        "detail": f"{denied} blocked egress packets"}

@@ -129,6 +129,25 @@ def test_control_config_rejects_symlinks_and_plain_http(tmp_path):
         load_config(path, require_root_owned=False)
 
 
+def test_worker_thread_defaults_are_optional_whitelisted_and_do_not_change_admission(tmp_path):
+    from competition.worker_control import thread_environment
+    config={'schema_version':'claims_worker_control_v2','inference_base_url':'https://gateway.example/v1',
+        'gateway_ip':'192.0.2.20','gateway_port':443,'memory_per_job_bytes':4294967296,
+        'host_reserved_memory_bytes':8589934592,'max_parallel_jobs':40}
+    path=tmp_path/'threads.json';path.write_text(json.dumps(config))
+    assert thread_environment(load_config(path,require_root_owned=False))==[]
+    path.write_text(json.dumps({**config,'default_cpu_threads':1}))
+    loaded=load_config(path,require_root_owned=False)
+    assert loaded['max_parallel_jobs']==40 and loaded['memory_per_job_bytes']==4294967296
+    assert thread_environment(loaded)==[name+'=1'for name in ('DOCLING_NUM_THREADS','OMP_NUM_THREADS',
+        'MKL_NUM_THREADS','OPENBLAS_NUM_THREADS','OPENCV_FOR_THREADS_NUM')]
+    for value in (True,0,-1,129,'1 HOME=/root'):
+        path.write_text(json.dumps({**config,'default_cpu_threads':value}))
+        with pytest.raises(ValueError):load_config(path,require_root_owned=False)
+    path.write_text(json.dumps({**config,'default_cpu_threads':1,'extra_environment':{'PATH':'/untrusted'}}))
+    with pytest.raises(ValueError,match='malformed'):load_config(path,require_root_owned=False)
+
+
 def test_control_firewall_rejects_an_extra_miner_route(monkeypatch):
     rules = (
         "table inet claims_worker {\n  chain output {\n"
