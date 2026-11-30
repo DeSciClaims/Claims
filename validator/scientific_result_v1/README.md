@@ -190,8 +190,8 @@ generation and are checked per case before canonical decoding and scientific
 validation. A missing or malformed child remains unresolved; valid siblings are
 retained. The decoder never fills missing aliases, invents matches, repairs
 pointers or certifies inspection on the model's behalf. v8 response readers remain
-available for retained evidence; new requests use the explicitly versioned v9
-profile and a new implementation identity.
+available for retained evidence. New diagnostics freeze their selected profile
+and a new implementation identity; the current default is v11.
 The retained v10 experiment uses native strict-schema generation for Qwen batches. Kind-tagged
 JSON/CSV reference unions are written as equivalent `anyOf` branches, avoiding
 Alibaba's rejection of `oneOf`/`discriminator` while retaining their disjoint
@@ -207,6 +207,24 @@ checked locally per response. Grouping counterexamples now require two distinct
 original result roots and V10 in the generation contract too. Neither this change
 nor native schema generation eliminates provider failures; no automatic retry,
 provider pinning or silent response repair is introduced.
+
+The final 30 November public-paper rehearsal used one usable saved reference
+output per paper plus a saved failed challenger, one attempt per operation, and
+the approved Qwen/DeepSeek/Kimi routes. Both papers passed offline replay and
+formal advisory-score receipt verification. No backend results were published.
+
+| Paper | Recorded validator cost | C evaluation completed | T evaluation completed | P evaluation completed | Conservative Q |
+|---|---:|---:|---:|---:|---:|
+| Shukla | $0.4755 | 79.2% | 100% | 100% | 0.8102 |
+| Genther | $0.6392 | 91.7% | 100% | 75% | 0.6649 |
+
+These are evaluation-completion percentages, not extraction accuracy. Both runs
+had zero unknown-billing attempts. Invalid envelopes, unavailable source/output
+references and malformed children still left checks unresolved. Source tasks were
+reconstructed in each run, so differences between profiles are not controlled
+accuracy comparisons. This is not a full multi-miner round or a production
+qualification claim. Activation requires a new frozen runtime and settings;
+existing rounds must retain their original implementation and score history.
 
 Source-lookup batching uses the same adapter rendering as dispatch and counts the
 message text, provider schema and response reservation. It also checks the largest
@@ -266,7 +284,7 @@ for the evaluation policy, sampling rules and response contracts.
 
 ## Latest verification
 
-The latest retained check for each example paper completed on 21 November 2026.
+The last complete four-example reference-miner check completed on 21 November 2026.
 Three receipts are FROZEN; Genther remains HOLD. All four passed provider-free replay. Shukla, Ohtsuki
 and Perel use the four-paper r11 run; Genther uses the fresh focused r12 run
 after making the complete required source-anchor list explicit. These receipts
