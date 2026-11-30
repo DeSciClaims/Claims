@@ -7,7 +7,7 @@ from .contracts import MatchResponse, MatchResult, SearchCoverage
 from .store import canonical, sha
 from .operations import Hold
 
-PROFILE = {
+LEGACY_PROFILE = {
     'kind': 'claims_budgeted_validation_diagnostic_v8',
     'canonical_contract_in_model_input': True,
     'provider_response_formats': {'PRIMARY':'json_object','SECONDARY':'json_schema','ARBITER':'json_schema'},
@@ -23,12 +23,21 @@ PROFILE = {
     'absence_policy': 'unresolved_without_exhaustive_search',
     'competition_eligible': False,
 }
+V9_PROFILE = {**LEGACY_PROFILE, 'kind':'claims_budgeted_validation_diagnostic_v9',
+           'wire_format':'case_keyed_typed_json_v2'}
+V10_PROFILE = {**V9_PROFILE, 'kind':'claims_budgeted_validation_diagnostic_v10',
+           'provider_response_formats':{'PRIMARY':'json_schema','SECONDARY':'json_schema','ARBITER':'json_schema'},
+           'reference_union_encoding':'disjoint_kind_anyof_v1'}
+
+PROFILE = {**V10_PROFILE, 'kind':'claims_budgeted_validation_diagnostic_v11',
+           'provider_response_formats':dict(V9_PROFILE['provider_response_formats']),
+           'family_witness_contract':'two_distinct_result_roots_v10_v1'}
 
 
 def profile(value):
-    if value != PROFILE:
+    if value not in (PROFILE, V10_PROFILE, V9_PROFILE, LEGACY_PROFILE):
         raise ValueError('Unknown budgeted validation diagnostic profile')
-    return dict(PROFILE)
+    return dict(value)
 
 
 class Context:

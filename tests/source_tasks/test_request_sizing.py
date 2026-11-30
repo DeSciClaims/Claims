@@ -67,9 +67,9 @@ def test_dspy_http_body_has_one_schema_and_matches_preflight(monkeypatch,tmp_pat
     route=SimpleNamespace(model=runtime.model,max_output_tokens=runtime.max_tokens)
     expected=provider_request('Inspect every original anchor.',payload,route,reasoning_effort='none')
     assert {k:sent[0][k] for k in expected}==expected
-    assert 'stage_schema' not in json.loads(sent[0]['messages'][1]['content'])
-    assert json.loads(sent[0]['messages'][1]['content'])==data
-    assert sent[0]['response_format']['json_schema']['schema']==schema
+    body = json.loads(sent[0]['messages'][1]['content'])
+    assert body == {'canonical_response_contract': schema, 'request': data}
+    assert sent[0]['response_format'] == {'type': 'json_object'}
     counter=BudgetTokenizer()
     assert provider_input_tokens(expected,counter)==provider_input_tokens({k:sent[0][k] for k in expected},counter)
 

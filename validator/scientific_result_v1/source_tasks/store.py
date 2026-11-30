@@ -39,7 +39,30 @@ class Exhausted(RuntimeError):
     pass
 
 
+class _SQLiteJournal:
+    """Local-only methods, independent of an overridden publication method."""
+    def __init__(self, store):
+        self.store = store
+
+    def put_blob(self, expected, data):
+        return Store.put_blob(self.store, expected, data)
+
+    def get_blob(self, expected):
+        return Store.get_blob(self.store, expected)
+
+    def head(self, key):
+        return Store.head(self.store, key)
+
+    def advance(self, key, parent, child):
+        return Store.advance(self.store, key, parent, child)
+
+
 class Store:
+    @property
+    def local(self):
+        """Durable response journal; remote implementations use a separate cache."""
+        return _SQLiteJournal(self)
+
     def __init__(self, root):
         self.root = Path(root).resolve()
         self.root.mkdir(parents=True, exist_ok=True)

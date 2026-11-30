@@ -5,6 +5,7 @@ from urllib.request import Request, urlopen
 from urllib.parse import quote
 from urllib.error import HTTPError
 from .store import Store, Conflict, sha
+from .local_journal import LocalJournal
 from .evidence_transport import evidence_request,retry_evidence
 
 
@@ -18,7 +19,12 @@ class RemoteStore(Store):
     def __init__(self, root, backend):
         self.backend = backend
         self._confirmed_uploads=set()
-        super().__init__(root)
+        self._local = LocalJournal(root)
+        self.root = self._local.root
+
+    @property
+    def local(self):
+        return self._local
 
     def _binary(self, method, path, body=None):
         req = Request(
@@ -46,7 +52,7 @@ class RemoteStore(Store):
         digest = sha(data)
         if meta['source_sha256'] != digest:
             raise ValueError('PDF differs from the frozen source')
-        Store.put_blob(self, digest, data)
+        self.local.put_blob(digest, data)
         return FileRef(relative_path='sources/' + digest + '.pdf', sha256=digest,
                        byte_length=len(data), media_type='application/pdf')
 
@@ -68,7 +74,7 @@ class RemoteStore(Store):
 
     def put_blob(self, expected, data):
         # Local hash validation before sending bytes; remote also verifies independently.
-        ref = super().put_blob(expected, data)
+        ref = self.local.put_blob(expected, data)
         if expected in self._confirmed_uploads:return ref
         result = json.loads(
             self._binary(
@@ -82,7 +88,7 @@ class RemoteStore(Store):
 
     def get_blob(self, expected):
         try:
-            return super().get_blob(expected)
+            return self.local.get_blob(expected)
         except KeyError:
             try:
                 data = self._binary("GET", "/internal/competition/scientific/blobs/" + expected)
@@ -91,7 +97,7 @@ class RemoteStore(Store):
                     raise
                 meta = evidence_request(self.backend,'GET', '/internal/competition/scientific/source-references/' + expected)
                 data = self._fetch_original(meta, expected)
-            super().put_blob(expected, data)
+            self.local.put_blob(expected, data)
             return data
 
     put_receipt = put_blob

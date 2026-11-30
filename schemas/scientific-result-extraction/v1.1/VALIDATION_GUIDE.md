@@ -274,7 +274,51 @@
 > smaller batches nor repeated shared definitions change scientific weights.
 > Existing review allowances, judge-output limits and miner limits are unchanged.
 
+> **DSPy response-transport compatibility revision — 29 November 2026:** new
+> implementations may send source-card/source-review generation without repeated
+> complete outcome branches, while validating the full original schema and its
+> predicates locally. DeepSeek V4 Flash uses native `json_object` generation with
+> the complete wire contract supplied once in the user message instead of in
+> `response_format.json_schema`. That contract is checked before any lossless
+> wire decoding, followed by the existing canonical and scientific checks. One
+> strict JSON object is still required: Markdown fences, trailing prose, duplicate
+> keys, missing binding IDs and invalid scientific verdicts are not repaired or
+> accepted. Request planning must count the same schema placement and actual
+> DSPy rendering used at dispatch. Model identities, automatic provider routing,
+> judge independence, limits and scientific scoring remain unchanged. Activation
+> requires the new implementation identity; frozen historical runs are not
+> silently changed. Diagnostic verification does not change published scores.
+
+> **Case-bound batching clarification — 30 November 2026:** the v9 budgeted
+> diagnostic describes each batched case with its own task, packet, output alias,
+> inspection manifest and permitted original pointers. The model returns a map
+> keyed by the supplied case IDs. The outer map is losslessly decoded; each child
+> must pass its case-specific wire contract before canonical match/check decoding
+> and the existing scientific validation. Missing and malformed children remain
+> failed/unresolved observations under the frozen scoring policy, while valid
+> siblings remain usable. No alias, pointer, witness, omitted decision or inspection
+> certification is supplied by the decoder. The earlier v8 list reader remains
+> available for retained evidence. New batching requires a new runtime identity;
+> it does not rewrite earlier receipts, scores or judging clocks.
+
+> The retained v10 diagnostic uses native schema generation for Qwen batches. A reference
+> `oneOf` may be expressed as `anyOf` only where distinct literal `kind` values
+> prove its branches disjoint; ambiguous unions must be rejected. All original
+> canonical constraints and scientific validation still apply. Source-eligibility
+> decisions may use a map keyed by every exact supplied tile ID, decoded into the
+> original eligibility records only after complete coverage/type validation.
+> Partial scientific batches retain valid siblings and failed children separately;
+> partial source eligibility remains a common evaluator/source failure.
+
 # Claims validator implementation guide
+
+> The v11 diagnostic uses JSON-object primary batching with the full case-bound
+> contract checked locally, after the larger v10 run still encountered provider
+> schema rejection. Family counterexamples require two distinct result roots and
+> V10 at generation time as well as during scientific validation. Missing or
+> malformed responses remain unresolved. No provider is pinned and no automatic
+> retry or scientific acceptance rule changes. Historical policy hashes and
+> completed judgments are preserved.
 
 > **Owner source-evidence decision, 21 November 2026 — `docling_pdf_derivatives_v1`:**
 > The validator independently runs Docling, with OCR and table structure, on the

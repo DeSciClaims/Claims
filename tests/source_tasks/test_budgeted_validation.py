@@ -18,6 +18,11 @@ from validator.scientific_result_v1.source_tasks.packets import Index
 
 
 def wire(case,result):
+    result=copy.deepcopy(result)
+    if isinstance(result.get('matches'),list):
+        result['matches']={row['requirement_id']:row['output_refs'] for row in result['matches']}
+    if isinstance(result.get('checks'),list):
+        result['checks']={row['dimension']:row for row in result['checks']}
     return dict(case_id=case['case_id'],result=result)
 
 
@@ -111,7 +116,7 @@ def test_invalid_nested_judgment_keeps_its_valid_sibling(tmp_path,monkeypatch):
     with ThreadPoolExecutor(max_workers=2) as pool:
         good=pool.submit(call,'good');bad=pool.submit(call,'bad')
         assert good.result().outcome=='SOURCE_UNRESOLVED'
-        with pytest.raises(ValueError,match='only ASSESSED'):bad.result()
+        with pytest.raises(ValueError,match='every applicable dimension'):bad.result()
 
 
 def test_judges_and_miners_have_separate_batches_and_secondary_is_blind(tmp_path,monkeypatch):

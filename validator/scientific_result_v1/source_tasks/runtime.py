@@ -38,6 +38,19 @@ class StrictAdapter(JSONStageAdapter):
         result = strict_json(completion)
         if not isinstance(result, dict):
             raise ValueError("Expected one strict JSON object")
+        if self.schema.get('x-claims-eligibility-map'):
+            import jsonschema
+            jsonschema.validate(result,self.schema)
+            return {'items':[{'tile_id':key,**result['items'][key]}
+                             for key in self.schema['properties']['items']['required']]}
+        if self.schema.get('x-claims-case-map'):
+            allowed = self.schema['properties']['items']['properties']
+            items = result.get('items')
+            if set(result) != {'items'} or not isinstance(items, dict) or set(items) - set(allowed):
+                raise ValueError('Batch response has an unknown case or invalid envelope')
+            # Preserve partial and malformed children exactly. The dispatcher
+            # validates each independently and records missing cases as failures.
+            return {'items':[{'case_id':key,'result':items[key]} for key in allowed if key in items]}
         matches_schema=self.schema.get('properties',{}).get('matches',{})
         if matches_schema.get('type')=='object':
             expected=matches_schema['required'];matches=result.get('matches')
@@ -83,8 +96,66 @@ class BudgetedObjectAdapter(StrictAdapter):
         return messages
 
 
-def source_adapter(schema):
-    return BudgetedObjectAdapter(schema) if schema.get('x-claims-budgeted-json-object') else StrictAdapter(schema)
+class ObjectContractAdapter(BudgetedObjectAdapter):
+    """Native JSON-object transport with the full original wire contract checked locally."""
+    def parse(self, signature, completion):
+        import jsonschema
+        from ..sources import strict_json
+        # Check before keyed-list decoding: this is the exact model-facing wire
+        # contract, not a repaired or partially accepted canonical response.
+        result = strict_json(completion)
+        if not self.schema.get('x-claims-case-map'):
+            jsonschema.validate(result, self.schema)
+        return super().parse(signature, completion)
+
+
+def source_generation_schema(schema):
+    """Avoid provider rejection of repeated complete source-outcome branches.
+
+    The common object already supplies the complete typed field shape. Outcome
+    conditionals remain mandatory in SourceContractAdapter.parse and Pydantic;
+    they are not inferred, repaired, or silently accepted after generation.
+    Other unions (including nullable fields and evidence kinds) are preserved.
+    """
+    import copy
+    result = copy.deepcopy(schema)
+    for node in [result, *result.get('$defs', {}).values()]:
+        if node.get('title') not in {'SourceTaskBatch', 'SourceReviewResponse'}:
+            continue
+        branches = node.get('anyOf', [])
+        fields = set(node.get('properties', {}))
+        if branches and fields and all(
+            branch.get('type') == 'object'
+            and set(branch.get('properties', {})) == fields
+            and set(branch.get('required', [])) == set(node.get('required', []))
+            and branch.get('additionalProperties') is False
+            for branch in branches
+        ):
+            node.pop('anyOf')
+    return result
+
+
+class SourceContractAdapter(StrictAdapter):
+    def response_format(self):
+        result = super().response_format()
+        result['json_schema']['schema'] = source_generation_schema(self.schema)
+        return result
+
+    def parse(self, signature, completion):
+        import jsonschema
+        result = super().parse(signature, completion)
+        jsonschema.validate(result, self.schema)
+        return result
+
+
+def source_adapter(schema, model=None):
+    if model is not None and model.removeprefix('openrouter/') == 'deepseek/deepseek-v4-flash-0731':
+        return ObjectContractAdapter(schema)
+    if schema.get('x-claims-budgeted-json-object'):
+        return BudgetedObjectAdapter(schema)
+    if schema.get('title') in {'SourceTaskBatch', 'SourceReviewResponse'}:
+        return SourceContractAdapter(schema)
+    return StrictAdapter(schema)
 
 
 def provider_request(instructions, payload, route, *, reasoning_effort=None,diagnostic_policy=None):
@@ -97,7 +168,7 @@ def provider_request(instructions, payload, route, *, reasoning_effort=None,diag
     if diagnostic_policy:
         from .proprietary_diagnostic import compatible_adapter
         adapter=compatible_adapter(payload['stage_schema'])
-    else:adapter = source_adapter(payload['stage_schema'])
+    else:adapter = source_adapter(payload['stage_schema'], route.model)
     wire = {'model': route.model.removeprefix('openrouter/'), 'temperature': 0.0,
             'max_tokens': route.max_output_tokens,
             'messages': adapter.format(SimpleNamespace(__doc__=instructions), [],
@@ -166,7 +237,7 @@ class SourceTaskRuntime(DspyRuntime):
         return preferences
 
     def create_adapter(self, schema):
-        return source_adapter(schema)
+        return source_adapter(schema, self.model)
 
     def _lm(self, **kwargs):
         preferences=self._provider_routing()

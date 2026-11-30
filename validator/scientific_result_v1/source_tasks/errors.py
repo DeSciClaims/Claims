@@ -18,11 +18,12 @@ def validate_error(error):
 
 def hold_record(exc,stage):
     from .contracts import ErrorRecord
-    if exc.category=='SOURCE':code='SOURCE_TASK_UNRESOLVED'
+    if getattr(exc, 'code', None) is not None:code=exc.code
+    elif exc.category=='SOURCE':code='SOURCE_TASK_UNRESOLVED'
     elif exc.category=='MODEL':code='RESPONSE_INVALID'
     else:
         text=str(exc).lower()
-        code='DEADLINE_EXCEEDED' if 'deadline' in text else 'PACKET_LIMIT' if 'shard' in text or 'packet' in text else 'EVIDENCE_LIMIT' if 'bound' in text else 'LOOKUP_UNRESOLVED'
+        code='DEADLINE_EXCEEDED' if 'deadline' in text else 'LOOKUP_UNRESOLVED'
     return ErrorRecord(category=exc.category,code=code,stage=stage,message=str(exc),retryable=getattr(exc,'retryable',False),output_refs=[])
 
 
@@ -31,3 +32,38 @@ def safe_message(error,secrets=()):
     for secret in secrets:
         if secret:value=value.replace(secret,'[REDACTED]')
     return value
+
+
+def operation_failure(error, *, operation, response_received, retryable, message):
+    """Classify the actual failing layer, without guessing from message words.
+
+    A paid completion followed by a JSON/contract error is not a provider
+    transport failure. Keep detailed exception/HTTP metadata beside the receipt.
+    """
+    from .contracts import ErrorRecord
+    from ..runtime import TruncatedStageError
+    import sqlite3
+    if operation.startswith('source_card'):
+        stage = 'TASK_BUILD'
+    elif operation.startswith(('source_inventory', 'source_eligibility', 'source_table_layout')):
+        stage = 'SOURCE_PREPARATION'
+    elif operation.startswith(('source_match', 'source_binding', 'table_binding')):
+        stage = 'MATCHING'
+    else:
+        stage = 'VERIFICATION'
+    category = 'MODEL'
+    if isinstance(error, TruncatedStageError):
+        code = 'RESPONSE_TRUNCATED'
+    elif isinstance(error, sqlite3.Error) or isinstance(error, OSError) and response_received:
+        category, code = 'EVALUATOR', 'PERSISTENCE_FAILED'
+    elif isinstance(error, TimeoutError) or type(error).__name__ in {'Timeout', 'APITimeoutError'}:
+        code = 'PROVIDER_TIMEOUT'
+    elif getattr(error, 'category', None) in {'SOURCE', 'EVALUATOR'}:
+        record = hold_record(error, stage)
+        return record.model_copy(update={'message': message, 'retryable': retryable})
+    elif response_received:
+        code = 'RESPONSE_INVALID'
+    else:
+        code = 'PROVIDER_ERROR'
+    return ErrorRecord(category=category, code=code, stage=stage, message=message,
+                       retryable=retryable, output_refs=[])

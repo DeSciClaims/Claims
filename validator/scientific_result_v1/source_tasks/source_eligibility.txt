@@ -36,3 +36,8 @@ do not constitute a coherent reported result. If no result is actually stated
 in a prose tile, classify it ineligible rather than inventing quantities or
 requiring graphical values not captured by Docling. Its anchors remain available
 as context and for checking assertions that a pipeline actually submitted.
+
+When the supplied response contract defines items as an object keyed by tile ID,
+return EVERY exact tile ID as a key, with only eligible and reason in its value.
+Do not return a list or repeat tile_id inside that value. Each decision still
+concerns only that original tile. No key may be omitted, shortened or invented.

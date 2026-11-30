@@ -35,6 +35,8 @@ def validate(value):
 def failure(ops, exc, stage):
     from .operations import Hold
     from .errors import hold_record, safe_message
+    if getattr(exc,'scientific_error',None) is not None:
+        return exc.scientific_error.model_copy(update={'stage':stage})
     if not isinstance(exc, Hold):
         exc = Hold("EVALUATOR", type(exc).__name__ + ": " + safe_message(exc, [getattr(r, "api_key", None) for r in ops.runtimes.values()]))
     return hold_record(exc, stage)

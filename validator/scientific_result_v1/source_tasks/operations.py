@@ -8,9 +8,9 @@ import time
 from pathlib import Path
 
 from .budgets import SOURCE_TOKEN_BUDGETS, STRUCTURED_PACKET_TOKENS
-from .contracts import ErrorRecord, FileRef, JudgeRunReceipt
+from .contracts import FileRef, JudgeRunReceipt
 from .literals import LiteralDocument
-from .store import Conflict, Exhausted, Pending, Store, canonical, sha
+from .store import Conflict, Exhausted, Pending, canonical, sha
 
 ROOT = Path(__file__).parent
 GLOBAL_GATE=threading.BoundedSemaphore(16)
@@ -119,10 +119,15 @@ Source chunks, lookup calls and repeated context earn no additional score bits."
 
 
 class Hold(RuntimeError):
-    def __init__(self, category, message, *, retryable=False):
+    def __init__(self, category, message, *, retryable=False, code=None):
         super().__init__(message)
         self.category = category
         self.retryable=retryable
+        if code is not None:
+            from .errors import CODES
+            if code not in CODES.get(category, set()):
+                raise ValueError('Unregistered hold disposition')
+        self.code=code
 
 
 class LayoutSubdivisionRequired(Hold):
@@ -262,7 +267,17 @@ class Operations:
                        'The earlier keyed-object adapter rules do not apply inside these JSON strings. '
                        'Return every field of the canonical MatchResponse or JudgeResponse described above.')
         if operation=='budgeted_structured_batch':
-            prompt += ('\nSTRUCTURED BATCH WIRE: items contains case_id and result. '
+            if data.get('budgeted_wire_format') == 'case_keyed_typed_json_v2':
+                prompt += ('\nCASE-BOUND BATCH WIRE: items is an OBJECT keyed by EVERY exact supplied case_id. '
+                    'Each value is that case\'s complete result object, without a case_id/result wrapper. '
+                    'Follow each case-specific schema: matches is keyed by requirement_id, checks by dimension. '
+                    'For ASSESSED return every required dimension; other outcomes use checks={}. '
+                    'Every response output reference MUST explicitly include its output_alias; input-packet '
+                    'alias inheritance does not apply to responses. Certify the exact inspection manifest '
+                    'only after inspecting the complete supplied output. Never omit a case or borrow another '
+                    'case\'s IDs, source witnesses or original pointers.')
+            else:
+                prompt += ('\nSTRUCTURED BATCH WIRE: items contains case_id and result. '
                        'Each result is a typed JSON OBJECT, never a JSON string. '
                        'Its matches and checks use CANONICAL LISTS, not keyed wire objects. '
                        'The earlier top-level keyed-object adapter rules do not apply inside these results. '
@@ -346,11 +361,12 @@ class Operations:
         if type(count) != int or count < 0:
             raise ValueError("Invalid pinned tokenizer result")
         if count + image_tokens + route.max_output_tokens > route.context_window_tokens:
-            raise Hold("EVALUATOR", "Route context window exceeded")
+            raise Hold("EVALUATOR", "Route context window exceeded", code='PACKET_LIMIT')
         if not self.harness and source_tokens is not None and source_tokens + image_tokens > source_limit:
             raise Hold("SOURCE", "Source scope exceeds current evidence bound")
         if not self.harness and packet_tokens is not None and packet_tokens > STRUCTURED_PACKET_TOKENS:
-            raise Hold("EVALUATOR", "Complete joint packet exceeds shard bound")
+            raise Hold("EVALUATOR", "Complete joint packet exceeds shard bound", code='PACKET_LIMIT')
+        failure_record=None
         for _ in range(self.max_provider_attempts):
             self.recover_completions(key)
             try:
@@ -358,7 +374,7 @@ class Operations:
                 if feedback:
                     count=self.request_tokens(request,feedback=feedback)
                     if count+image_tokens+route.max_output_tokens>route.context_window_tokens:
-                        raise Hold('EVALUATOR','Retry request context window exceeded')
+                        raise Hold('EVALUATOR','Retry request context window exceeded',code='PACKET_LIMIT')
                 attempt_request=self.store.put({**request,"validation_feedback":feedback}) if feedback else request_ref
                 ordinal, cached = self.store.reserve(key, attempt_request.sha256,
                     timeout=route.request_timeout_seconds+(30 if self.harness else 0),
@@ -367,13 +383,19 @@ class Operations:
             except (Pending, Exhausted) as exc:
                 # A no-retry continuation still carries the original failed
                 # attempts into its scientific evidence ledger.
+                retained_error=None
                 if self.diagnostic_runtime_controls is not None:
                     for attempt in (1,2):
                         head=self.store.head('judge-run:'+key+':'+str(attempt))
                         if head is not None:
                             raw=self.store.get_blob(head)
                             self.run_refs.append(FileRef(relative_path='blobs/'+head,sha256=head,byte_length=len(raw),media_type='application/octet-stream'))
-                            self.used.append(JudgeRunReceipt.model_validate_json(raw,strict=True).run_id)
+                            retained=JudgeRunReceipt.model_validate_json(raw,strict=True)
+                            self.used.append(retained.run_id)
+                            if retained.error is not None:retained_error=retained.error
+                if retained_error is not None and isinstance(exc,Exhausted):
+                    raise Hold(retained_error.category,str(exc)+'; original cause: '+retained_error.message,
+                               code=retained_error.code) from exc
                 raise Hold("EVALUATOR", str(exc),retryable=isinstance(exc,Pending)) from exc
             if cached is not None:
                 result = response_type.model_validate_json(
@@ -426,7 +448,7 @@ class Operations:
                     )
                 raw = canonical(answer)
                 LiteralDocument(raw)
-                raw_ref = Store.put_blob(self.store,sha(raw),raw)
+                raw_ref = self.store.local.put_blob(sha(raw),raw)
                 result = response_type.model_validate_json(raw, strict=True)
                 if validate:
                     validate(result)
@@ -436,7 +458,7 @@ class Operations:
             # Persistence failures are not model failures. Save a durable completion
             # before publishing audit heads or making the attempt terminal; resume
             # repairs that completion without dispatching the paid request again.
-            self.record_run(key,ordinal,role,attempt_request,raw_ref,count,started,failure,dispatched=dispatched)
+            failure_record=self.record_run(key,ordinal,role,attempt_request,raw_ref,count,started,failure,dispatched=dispatched,operation=operation)
             if failure is None:
                 self.response_refs[key] = raw_ref
                 return result
@@ -445,12 +467,13 @@ class Operations:
                 raise LayoutSubdivisionRequired('SOURCE', 'Provider explicitly truncated table layout') from failure
             if isinstance(failure, Hold):
                 raise failure
-        raise Hold(
-            "MODEL", "Technical response failure; owner disabled retries" if self.max_provider_attempts==1 else "Technical response failure after one identical-request retry"
-        )
+        message="Technical response failure; owner disabled retries" if self.max_provider_attempts==1 else "Technical response failure after one identical-request retry"
+        if failure_record is not None:
+            raise Hold(failure_record.category,message+'; cause: '+failure_record.message,code=failure_record.code)
+        raise Hold('MODEL',message)
 
 
-    def record_run(self,key,ordinal,role,request,response,count,started,error,*,dispatched=True):
+    def record_run(self,key,ordinal,role,request,response,count,started,error,*,dispatched=True,operation='verification'):
         usage=getattr(self.runtimes[role],"usage",[])
         if usage and not usage[-1].get('stage','').endswith(key[:16]):
             usage=[]
@@ -461,35 +484,42 @@ class Operations:
             call=usage[-1].get("call_id")
             path=self.trace_dir/role/(str(call)+".response.txt")
             if path.is_file():
-                data=path.read_bytes();saved=Store.put_blob(self.store,sha(data),data)
+                data=path.read_bytes();saved=self.store.local.put_blob(sha(data),data)
                 raw_response=FileRef(relative_path="provider-responses/"+str(call)+".txt",sha256=saved.sha256,byte_length=len(data),media_type="text/plain")
-        from .errors import safe_message
+        from .errors import safe_message, operation_failure
         message=safe_message(error,[getattr(r,'api_key',None) for r in self.runtimes.values()]) if error else None
+        received = raw_response is not None or bool(usage and usage[-1].get('event') == 'request_complete')
         receipt=JudgeRunReceipt(run_id=key+":"+str(ordinal),role=role,
             model_route_sha256=self.routes[role].route_sha256,request=request,raw_response=raw_response,
             parsed_response=response if error is None else None,attempt=ordinal,
             input_tokens=last.get("prompt_tokens") or count,
             output_tokens=last.get("completion_tokens") or (self.tokenizers[role](self.store.read(response).decode()) if response else 0),
             elapsed_ms=int((time.monotonic()-started)*1000),
-            error=ErrorRecord(category="MODEL",code="RESPONSE_INVALID" if response else "PROVIDER_ERROR",stage="VERIFICATION",message=message[:2000],retryable=ordinal<self.max_provider_attempts,output_refs=[]) if error else None)
+            error=operation_failure(error,operation=operation,response_received=received,
+                retryable=ordinal<self.max_provider_attempts,message=message[:2000]) if error else None)
         usage_record={'run_id':receipt.run_id,'model':self.routes[role].model,'role':role,
             'usage':last,'billing_available':last.get('cost') is not None,
             'provider_request_id':usage[-1].get('provider_request_id') if usage else None,
             'provider':usage[-1].get('provider') if usage else None,
             'tokens_observed':bool(last),'dispatch_outcome':'not_dispatched' if not dispatched else 'confirmed' if usage else 'unknown'}
+        if error is not None:
+            usage_record['failure']={'exception_type':type(error).__name__,'operation':operation,
+                'response_received':received,'category':receipt.error.category,'code':receipt.error.code,
+                'http_status':getattr(error,'status_code',None)}
         if usage and usage[-1].get('file_agent_trace') is not None:
             usage_record['file_agent_trace']=usage[-1]['file_agent_trace']
         completion={'key':key,'ordinal':ordinal,'receipt':receipt.model_dump(mode='json'),
             'usage':usage_record,'response':response.sha256 if response else None,
             'error':type(error).__name__+": "+message[:2000] if error else None}
         raw=canonical(completion)
-        ref=Store.put_blob(self.store,sha(raw),raw)
+        ref=self.store.local.put_blob(sha(raw),raw)
         journal='model-completion:'+key+':'+str(ordinal)
-        Store.advance(self.store,journal,None,ref.sha256)
+        self.store.local.advance(journal,None,ref.sha256)
         self.publish_completion(ref.sha256)
+        return receipt.error
 
     def publish_completion(self,digest,*,remember=True):
-        completion=json.loads(Store.get_blob(self.store,digest))
+        completion=json.loads(self.store.local.get_blob(digest))
         receipt=JudgeRunReceipt.model_validate(completion['receipt'],strict=True)
         key=completion['key'];ordinal=completion['ordinal']
         if receipt.run_id!=key+':'+str(ordinal) or receipt.attempt!=ordinal:
@@ -517,7 +547,7 @@ class Operations:
     def recover_completions(self,key):
         for ordinal in (1,2):
             journal='model-completion:'+key+':'+str(ordinal)
-            digest=Store.head(self.store,journal)
+            digest=self.store.local.head(journal)
             if digest is not None:self.publish_completion(digest,remember=False)
 
 

@@ -5,7 +5,6 @@ import json
 import time
 import threading
 import re
-import sqlite3
 from pathlib import Path
 from urllib.parse import quote
 
@@ -19,7 +18,8 @@ from .contracts import (
 )
 from .remote import RemoteStore
 from .evidence_transport import evidence_request
-from .store import Conflict, Store, canonical, sha
+from .store import Conflict, canonical, sha
+from .local_journal import LocalJournal
 
 
 # PDF conversion has a much larger memory footprint than text-only judging.
@@ -37,27 +37,24 @@ class RecoveryStore(RemoteStore):
     def __init__(self,root,backend,manifest):
         self.manifest=manifest
         self.run_id=manifest['run_id']
-        self.shared=Store(root)
+        self.shared=LocalJournal(root)
         retained=(manifest.get('configuration',{}).get('scientific_scoring',{}).get('recovery',{}).get('source_parser',{}).get('retained_source_run_id'))
         if retained is not None and (not isinstance(retained,str) or not re.fullmatch(r'[a-f0-9]{32}',retained)):
             raise ValueError('Invalid retained source cache identity')
-        self.capture_cache=Path(root)/'recoveries'/retained/'evidence.sqlite3' if retained else None
+        self.capture_cache=LocalJournal(Path(root)/'recoveries'/retained) if retained else None
         super().__init__(Path(root)/'recoveries'/self.run_id,backend)
 
     def get_blob(self,expected):
-        try:return Store.get_blob(self,expected)
+        try:return self.local.get_blob(expected)
         except KeyError:
             try:raw=self.shared.get_blob(expected)
             except KeyError:
                 raw=None
-                if self.capture_cache is not None and self.capture_cache.is_file():
-                    with sqlite3.connect('file:'+str(self.capture_cache)+'?mode=ro',uri=True) as c:
-                        row=c.execute('select data from blobs where sha=?',(expected,)).fetchone()
-                    if row is not None:
-                        raw=bytes(row[0])
-                        if sha(raw)!=expected:raise ValueError('Corrupt retained source cache blob')
+                if self.capture_cache is not None:
+                    try:raw=self.capture_cache.get_blob(expected)
+                    except KeyError:pass
                 if raw is None:return super().get_blob(expected)
-            Store.put_blob(self,expected,raw)
+            self.local.put_blob(expected,raw)
             return raw
 
     get_receipt=get_blob

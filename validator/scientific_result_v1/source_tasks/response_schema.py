@@ -75,6 +75,15 @@ def _nonnull(prop):
 
 def response_schema(response_type,data):
     schema=copy.deepcopy(response_type.model_json_schema())
+    if response_type.__module__.endswith('.docling_frame') and response_type.__name__=='EligibilityResponse':
+        child=copy.deepcopy(schema['$defs']['EligibilityItem'])
+        child['properties'].pop('tile_id');child['required'].remove('tile_id')
+        ids=[tile['tile_id'] for tile in data['tiles']]
+        if len(ids)!=len(set(ids)):raise ValueError('Duplicate source-eligibility request tile')
+        schema['properties']['items']={'type':'object','properties':{key:copy.deepcopy(child)for key in ids},
+            'required':ids,'additionalProperties':False}
+        schema['x-claims-eligibility-map']=True
+        return schema
     if response_type.__module__.endswith('.budgeted_batches') and response_type.__name__ in {'MatchBatch','JudgeBatch'}:
         from .budgeted_batches import portable_response_schema
         return portable_response_schema(schema,data)

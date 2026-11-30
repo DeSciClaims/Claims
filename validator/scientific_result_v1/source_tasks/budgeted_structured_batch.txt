@@ -1,8 +1,11 @@
 Evaluate each case independently using case_instructions and its original task.
-Return items with exactly one case_id and result per supplied case. Each result
-is a complete structured JSON OBJECT satisfying the supplied result schema. Do
+For case_keyed_typed_json_v2, return items as an OBJECT keyed by every supplied
+case_id, with its complete result as the value. No case_id/result wrapper inside
+that map. Follow each case's own schema. Matches are keyed by requirement ID and
+checks by dimension. Older typed_json_items_v1 uses the legacy case_id/result list.
+Each result is a complete structured JSON OBJECT satisfying its result schema. Do
 not encode it as a JSON string, omit required fields, or invent scientific codes.
-The ordinary canonical lists apply inside each result. Echo original task and
+Echo original task and
 packet identities. Scientific validation remains independent for every case.
 
 Each {shared_value_ref:H} substitutes EXACTLY shared_values[H].
@@ -25,6 +28,11 @@ including an explicit output_refs:[] when absent. ABSENT still requires these
 empty entries; never omit a requirement or return matches:[] when requirements
 were supplied. Echo the full inspection manifest or exact provided hash.
 For JUDGING, ASSESSED requires exactly one checks entry for EVERY required_dimension.
-Other outcomes require checks:[]. Fill inactive nullable fields with null and
+Other outcomes require an empty checks container ({} in v2, [] in v1). Fill inactive nullable fields with null and
 inactive lists with []; active outcome fields must be present. Every FAIL needs
 an original source/output witness; every PASS needs inspected source evidence.
+
+A SOURCE_SEPARATE or MUST_TOGETHER failure requires two distinct original RESULT
+objects and rule V10. Fields, a family header or a single result are not a pair.
+Use another scientifically applicable code only with its own concrete witness;
+request more evidence when the required grouping witness is not supplied.

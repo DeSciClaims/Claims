@@ -27,7 +27,7 @@ def test_expired_dispatch_reuses_success_without_allocating_an_attempt(tmp_path)
 def test_remote_expired_dispatch_reuses_success_without_changing_heads(tmp_path):
     from validator.scientific_result_v1.source_tasks.remote import RemoteStore
     class MemoryRemote(RemoteStore):
-        put_blob=Store.put_blob
+        def put_blob(self,digest,raw):return self.local.put_blob(digest,raw)
         def head(self,key):return self.heads.get(key)
         def advance(self,key,parent,child):
             assert self.heads.get(key)==parent
@@ -412,6 +412,6 @@ def test_recovery_capture_cache_is_read_only_and_does_not_share_mutable_heads(tm
     manifest={'run_id':'b'*32,'configuration':{'scientific_scoring':{'recovery':{'source_parser':{'retained_source_run_id':'a'*32}}}}}
     new=RecoveryStore(tmp_path,Backend(),manifest)
     assert new.get_blob(ref.sha256)==old.read(ref)
-    assert Store.head(new,'paper:original') is None and old.head('paper:original')==ref.sha256
+    assert new.local.head('paper:original') is None and old.head('paper:original')==ref.sha256
     manifest['configuration']['scientific_scoring']['recovery']['source_parser']['retained_source_run_id']='../../unsafe'
     with pytest.raises(ValueError,match='Invalid retained source cache'):RecoveryStore(tmp_path,Backend(),manifest)

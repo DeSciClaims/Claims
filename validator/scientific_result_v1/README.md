@@ -152,6 +152,62 @@ messages and supplies the schema once through `response_format`. `dspy.LM` and
 LiteLLM send that request to OpenRouter. The schema is not repeated in the user
 message. Repeated large enum schemas share `$defs` without removing allowed IDs.
 
+For source-card construction and source reviews, `SourceContractAdapter` sends
+the complete typed field shape without duplicated complete outcome branches.
+The Qwen/Alibaba route rejected those branches with HTTP 400 in a controlled DSPy
+probe; keeping the constants and removing only the branches succeeded. The full
+original schema is still checked locally before accepting the response, followed
+by the existing Pydantic and source-ownership checks. Wrong IDs, illegal outcome
+combinations and unsupported source citations remain invalid. This changes
+generation compatibility, not scientific credit or the scoring formula.
+
+Operators can reproduce the nonprivate compatibility experiment with
+`PYTHONPATH=. python scripts/probe_scientific_source_contract.py --env-file .env
+--output-dir /tmp/source-contract-probe --variant original
+--variant without_outcome_branches --variant portable_source_contract`.
+Each variant makes one DSPy call without transport retries or provider pinning;
+the original response contract, raw traces, usage and serving provider are saved.
+Synthetic success establishes transport compatibility, not scientific accuracy
+or whole-paper completion.
+
+DeepSeek V4 Flash uses native `json_object` generation with the complete wire
+contract supplied once in the user message. `ObjectContractAdapter` requires one
+strict JSON object and validates it against that original schema before decoding
+any keyed matches or checks. The normal Pydantic and scientific checks then run.
+Markdown fences, trailing commentary, duplicate keys, unknown IDs and incomplete
+verdicts remain invalid; the adapter never strips text or repairs a response.
+A paired replay of three public Shukla request types produced valid responses in
+6/6 JSON-object calls versus 5/6 strict-schema calls, including a reproduced
+Baidu formatting failure. This small diagnostic motivates the transport change;
+it does not establish a general model or provider reliability rate.
+Provider routing, request limits, independent judge roles and scoring stay the same.
+
+The v9 budgeted diagnostic uses a case-keyed response map. Each case has its own
+bound task/packet IDs, output alias, requirement/dimension keys, exact inspection
+manifest and permitted original references. Complete-JSON context matching cites
+original properties rather than whole object roots. These constraints guide
+generation and are checked per case before canonical decoding and scientific
+validation. A missing or malformed child remains unresolved; valid siblings are
+retained. The decoder never fills missing aliases, invents matches, repairs
+pointers or certifies inspection on the model's behalf. v8 response readers remain
+available for retained evidence; new requests use the explicitly versioned v9
+profile and a new implementation identity.
+The retained v10 experiment uses native strict-schema generation for Qwen batches. Kind-tagged
+JSON/CSV reference unions are written as equivalent `anyOf` branches, avoiding
+Alibaba's rejection of `oneOf`/`discriminator` while retaining their disjoint
+literal kinds and all constraints. DeepSeek retains the verified JSON-object
+transport with local validation. Source eligibility also uses an exact tile-key
+map; missing, duplicate or unknown decisions cannot silently enter the source
+frame. Per-case failures retain their actual cause/code through HOLD and replay.
+
+The v11 diagnostic returns to JSON-object generation for primary batches: the
+full Genther v10 run still encountered provider schema rejection and upstream
+capacity/rate failures. The exact case-bound schema remains in the prompt and is
+checked locally per response. Grouping counterexamples now require two distinct
+original result roots and V10 in the generation contract too. Neither this change
+nor native schema generation eliminates provider failures; no automatic retry,
+provider pinning or silent response repair is introduced.
+
 Source-lookup batching uses the same adapter rendering as dispatch and counts the
 message text, provider schema and response reservation. It also checks the largest
 valid lookup reply, including every inspection echo and every anchor relevant to
@@ -287,6 +343,38 @@ fails, resuming on the same evidence store finishes those writes from the saved
 response, usage and receipt. It does not issue another model call or turn a
 successful response into a model failure.
 
+Remote production storage now uses a local file spool at
+`response-journal-v1/`: immutable SHA-256 blobs and per-key locked, atomic head
+updates. Different requests no longer compete for a shared SQLite writer lock.
+Files and their containing directories are synced before a completion is
+published. Supabase remains authoritative for operation reservations, judging
+clocks, audit heads and paper revisions. This does not replace it with another
+local competition database.
+
+Existing `evidence.sqlite3` blobs and completion heads remain readable through a
+read-only compatibility path. New remote-store writes use the spool; the SQLite
+`Store` remains available for offline fixtures. Stop old writers before activating
+a new implementation on the same cache directory. Retain both the old journal
+and the new spool until recovery and remote publication are verified. Existing
+frozen rounds require their original runtime or an explicitly recorded revision;
+installing a patch does not rebind their identities or change their scores.
+
+Failure receipts distinguish invalid responses, output truncation, provider
+timeouts and local persistence errors. The usage record additionally retains the
+operation, exception type, HTTP status and whether a response was received.
+An evaluator failure remains separate from a scientifically confirmed FAIL, and
+returned provider costs remain recorded even when response validation fails.
+
+The Linux worker diagnostic [`benchmark_docling_worker.py`](../../scripts/benchmark_docling_worker.py)
+measures parser latency, CPU time, throughput and Markdown/CSV content hashes on
+the same supplied PDF at specified concurrency levels. It uses the existing
+unprivileged miner accounts, shared slot locks and 4 GiB/128-task isolation,
+refuses active package work and never changes the configured admission ceiling.
+It performs no package installation or LLM calls. `--threads 1` tests bounded
+Docling, PyTorch, OpenCV and BLAS threads inside benchmark jobs only. It does not
+install new production defaults. Compare content hashes and representative PDF
+sizes before using a measured profile in a worker deployment.
+
 A durable diagnostic budget reserves the declared per-request envelope before
 dispatch. Unobserved costs keep that reservation across process crashes. Actual
 costs remain separate from reservations; unknown calls are never reported as free.
@@ -336,8 +424,8 @@ readable ranges. It preserves every ID, its order, zero padding and source scope
 replay expands the ranges back to the identical immutable packet. This avoids
 spending most of a 64k assertion allowance on repeated administrative identifiers.
 The canonical source, scientific assertions, qualifications and scoring bits do
-not change. Source-card generation also exposes its existing outcome/card
-consistency requirements in the provider schema, including corrected proposals.
+not change. Source-card outcome/card consistency requirements, including corrected
+proposals, remain mandatory in the full local response contract.
 
 ### Selectable judge harness
 
@@ -539,3 +627,13 @@ Source-card drafts, requirements, and corrected proposals constrain citation
 strings to the actual supplied anchor IDs during generation as well as after it.
 Evidence requests may still seek additional captured context; citations cannot
 substitute a document/item ID for an available anchor ID.
+
+
+Worker CPU testing (30 November): an optional `default_cpu_threads` control field
+supplies Docling/OpenMP/MKL/OpenBLAS/OpenCV defaults to the package process. With
+one thread per process, a 16-vCPU worker completed 40 concurrent one-page parser
+jobs in 159 seconds with matching text/table hashes; original defaults had no
+completions after 331 seconds before cancellation. Three longer public PDFs also
+retained matching outputs, although single-job latency increased. This does not
+change memory caps, job admission, CPU isolation or promise dedicated cores. It
+is disabled unless explicitly configured, and packages can override the defaults.

@@ -71,9 +71,9 @@ def test_remote_no_retry_contract_retains_one_attempt(tmp_path,monkeypatch,termi
     from validator.scientific_result_v1.source_tasks.remote import RemoteStore
     from validator.scientific_result_v1.source_tasks.store import Store,Exhausted
     store=RemoteStore(tmp_path,SimpleNamespace())
-    monkeypatch.setattr(store,'put_blob',lambda digest,raw:Store.put_blob(store,digest,raw))
-    monkeypatch.setattr(store,'head',lambda key:Store.head(store,key))
-    monkeypatch.setattr(store,'advance',lambda key,parent,child:Store.advance(store,key,parent,child))
+    monkeypatch.setattr(store,'put_blob',lambda digest,raw:store.local.put_blob(digest,raw))
+    monkeypatch.setattr(store,'head',lambda key:store.local.head(key))
+    monkeypatch.setattr(store,'advance',lambda key,parent,child:store.local.advance(key,parent,child))
     request=store.put({'request':'original'})
     assert store.reserve('op',request.sha256,now=1,max_attempts=1)==(1,None)
     if terminal_error:store.finish('op',1,error=terminal_error)
@@ -91,9 +91,9 @@ def test_remote_legacy_retry_remains_bounded(tmp_path,monkeypatch):
     from validator.scientific_result_v1.source_tasks.remote import RemoteStore
     from validator.scientific_result_v1.source_tasks.store import Store,Pending,Exhausted
     store=RemoteStore(tmp_path,SimpleNamespace())
-    monkeypatch.setattr(store,'put_blob',lambda digest,raw:Store.put_blob(store,digest,raw))
-    monkeypatch.setattr(store,'head',lambda key:Store.head(store,key))
-    monkeypatch.setattr(store,'advance',lambda key,parent,child:Store.advance(store,key,parent,child))
+    monkeypatch.setattr(store,'put_blob',lambda digest,raw:store.local.put_blob(digest,raw))
+    monkeypatch.setattr(store,'head',lambda key:store.local.head(key))
+    monkeypatch.setattr(store,'advance',lambda key,parent,child:store.local.advance(key,parent,child))
     ref=store.put({'request':'original'})
     assert store.reserve('op',ref.sha256,now=1,timeout=5)==(1,None)
     with pytest.raises(Pending):store.reserve('op',ref.sha256,now=2)

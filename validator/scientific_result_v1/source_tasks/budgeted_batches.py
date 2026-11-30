@@ -48,7 +48,7 @@ class JudgeBatchSchema(Closed):
 
 class StructuredItem(Closed):
     case_id: Id
-    result: dict[str, Any]
+    result: Any
 
 
 class MatchBatch(Closed):
@@ -85,6 +85,9 @@ def portable_response_schema(schema, data):
     Nested conditional unions are not portable across the approved providers.
     Removing generation-only conditionals never relaxes per-case validation.
     """
+    from .case_contracts import WIRE_FORMAT, batch_schema
+    if data.get('budgeted_wire_format') == WIRE_FORMAT:
+        return batch_schema(MatchResponse if data['original_operation']=='source_match' else JudgeResponse, data)
     definitions=schema['$defs']
     if data['original_operation']!='source_match':
         check=definitions['DimensionCheck']
@@ -205,6 +208,10 @@ class Coordinator:
                 saved=self.recover_wire(ops,key,cached,saved,response_type,data,validate)
                 if saved['error'] is not None:
                     self.retain(ops,saved)
+                    if saved.get('error_detail'):
+                        from .contracts import ErrorRecord
+                        error=ErrorRecord.model_validate(saved['error_detail'],strict=True)
+                        raise Hold(error.category,'Retained budgeted case failure; owner disabled retries; cause: '+error.message,code=error.code)
                     raise Hold('MODEL', 'Retained budgeted case failure; owner disabled retries')
             result = response_type.model_validate(saved['result'], strict=True)
             # Verdicts address this canonical child response by its own hash,
@@ -266,12 +273,15 @@ class Coordinator:
             ids=[record.case_id for record in answer.items]
             if len(ids)!=len(set(ids)) or not set(ids)<=expected or ids.count(key)!=1:return saved
             aliases=witness_aliases(payload,key)
+            if payload.get('budgeted_wire_format') == 'case_keyed_typed_json_v2':
+                from .case_contracts import validate_case
+                validate_case(next(result_json(r) for r in answer.items if r.case_id==key),response_type,data,payload,key)
             result=decode_result(next(result_json(r) for r in answer.items if r.case_id==key),response_type,data,
                 source_aliases=aliases)
             if validate:validate(result)
         except Exception:
             return saved
-        recovered={**saved,'result':result.model_dump(mode='json'),'error':None,
+        recovered={**saved,'result':result.model_dump(mode='json'),'error':None,'error_detail':None,
             'canonical_result':ops.store.put(result).model_dump(mode='json'),
             'wire_recovery':dict(previous_receipt_sha256=previous,
                 decoder='canonical_lists_keyed_maps_and_case_scoped_source_aliases_v2',
@@ -308,7 +318,8 @@ class Coordinator:
         instructions = (ROOT / (operation + '.txt')).read_text()
         if operation == 'secondary': instructions += '\n' + (ROOT / 'primary_verify.txt').read_text()
         data.update(original_operation=operation, case_instructions=instructions,
-            budgeted_response_format=ops.budgeted_profile['provider_response_formats'][role])
+            budgeted_response_format=ops.budgeted_profile['provider_response_formats'][role],
+            budgeted_wire_format=ops.budgeted_profile['wire_format'])
         request = ops.prepare_request(role, 'budgeted_structured_batch', data, response_type)
         size = ops.request_tokens(request)
         target = ops.routes[role].context_window_tokens-ops.routes[role].max_output_tokens
@@ -332,10 +343,20 @@ class Coordinator:
             if failure is None:
                 try:
                     if raw is None: raise ValueError('Batch omitted this case; other cases remain usable')
+                    if data.get('budgeted_wire_format') == 'case_keyed_typed_json_v2':
+                        from .case_contracts import validate_case
+                        validate_case(raw,item['response_type'],item['data'],data,item['key'])
                     result=decode_result(raw,item['response_type'],item['data'],
                         source_aliases=witness_aliases(data,item['key']))
                     if item['validate']: item['validate'](result)
                 except Exception as exc: failure = exc
+            detail=None
+            if failure is not None:
+                from .errors import operation_failure,safe_message
+                message=type(failure).__name__+': '+safe_message(failure,[getattr(runtime,'api_key',None)for runtime in ops.runtimes.values()])
+                detail=operation_failure(failure,operation=operation,response_received=batch_ref is not None,
+                                         retryable=False,message=message[:2000])
+                failure.scientific_error=detail
             saved = dict(kind='budgeted_case_receipt_v1', case_id=item['key'],
                 operation=operation,role=role,wire_format=ops.budgeted_profile['wire_format'],
                 output_alias=item['data'].get('output_alias') or item['data'].get('packet',{}).get('output_alias'),
@@ -344,7 +365,7 @@ class Coordinator:
                 canonical_result=ops.store.put(result).model_dump(mode='json') if result is not None else None,
                 source_aliases=ops.store.put(witness_aliases(data,item['key'])).model_dump(mode='json'),
                 result=result.model_dump(mode='json') if result else None,
-                error=type(failure).__name__ if failure else None,
+                error=type(failure).__name__ if failure else None,error_detail=detail.model_dump(mode='json')if detail else None,
                 run_refs=[ref.model_dump(mode='json') for ref in ops.run_refs], run_ids=ops.used)
             ref = ops.store.put(saved)
             old = ops.store.head('budgeted-case:' + item['key'])
