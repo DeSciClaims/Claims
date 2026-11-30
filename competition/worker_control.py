@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from .worker_contract import validated_package_filename
-from .worker_capacity import FIELDS, SCHEMA, memory_info, memory_slots, validate_capacity_config
+from .worker_capacity import FIELDS, SCHEMA, CPU_FIELDS, memory_info, admission_slots, cpu_info, cpu_properties, validate_capacity_config, validate_cpu_config
 
 
 CONFIG_PATH = Path("/etc/claims-worker/control.json")
@@ -44,6 +44,7 @@ GUEST_PYTHON = "/opt/claims-worker/venv/bin/python"
 WHEELHOUSE = "/opt/claims-worker/wheelhouse"
 MODEL_ARTIFACTS_PATH: str | None = None
 TOKENIZER_CACHE_PATH: str | None = None
+GUEST_BOOTSTRAP_PATH: str | None = None
 THREAD_ENVIRONMENT_NAMES=('DOCLING_NUM_THREADS','OMP_NUM_THREADS','MKL_NUM_THREADS',
                           'OPENBLAS_NUM_THREADS','OPENCV_FOR_THREADS_NUM')
 
@@ -51,6 +52,9 @@ THREAD_ENVIRONMENT_NAMES=('DOCLING_NUM_THREADS','OMP_NUM_THREADS','MKL_NUM_THREA
 def thread_environment(config):
     """Reviewed defaults only; packages retain control of their own thread use."""
     value=config.get('default_cpu_threads')
+    if value is None and 'cpu_per_job_millis' in config:
+        validate_cpu_config(config)
+        value=max(1,config['cpu_per_job_millis']//1000)
     if value is None:return []
     if type(value)is not int or not 1<=value<=128:
         raise ValueError('Worker thread defaults must fit the 128-task sandbox')
@@ -70,7 +74,7 @@ def load_config(path: Path = CONFIG_PATH, *, require_root_owned: bool = True) ->
     config = json.loads(body)
     fields = {"schema_version", "inference_base_url", "gateway_ip", "gateway_port"}
     if (not isinstance(config, dict) or config.get("schema_version") not in {CONTROL_SCHEMA, SCHEMA}
-        or set(config)-({'default_cpu_threads'}if config.get('schema_version')==SCHEMA else set())
+        or set(config)-({'default_cpu_threads'} | CPU_FIELDS if config.get('schema_version')==SCHEMA else set())
             != fields | (FIELDS if config["schema_version"] == SCHEMA else set())):
         raise ValueError("worker control configuration is malformed")
     if config["schema_version"] == SCHEMA:
@@ -306,6 +310,7 @@ def _run_once_locked(stream: BinaryIO, config: dict[str, Any], *, slot: int | No
             "--property=RuntimeMaxSec=2570",
             f"--property=MemoryMax={config.get('memory_per_job_bytes', 17179869184)}",
             "--property=TasksMax=128", "--property=NoNewPrivileges=yes",
+            *cpu_properties(config),
             "--property=OOMPolicy=stop", "--property=MemorySwapMax=0",
             "--property=PrivateTmp=yes", "--property=PrivateIPC=yes",
             "--property=ProtectProc=invisible", "--property=ProcSubset=pid",
@@ -319,7 +324,7 @@ def _run_once_locked(stream: BinaryIO, config: dict[str, Any], *, slot: int | No
             *(["DOCLING_ARTIFACTS_PATH=" + MODEL_ARTIFACTS_PATH] if MODEL_ARTIFACTS_PATH else []),
             *(["TIKTOKEN_CACHE_DIR=" + TOKENIZER_CACHE_PATH] if TOKENIZER_CACHE_PATH else []),
             *thread_environment(config),
-            GUEST_PYTHON, "-m", "competition.worker_guest",
+            GUEST_PYTHON, *([GUEST_BOOTSTRAP_PATH] if GUEST_BOOTSTRAP_PATH else ["-m", "competition.worker_guest"]),
             "--input-dir", str(inputs), "--result-dir", str(results),
             "--wheelhouse", WHEELHOUSE,
             "--inference-base-url", config["inference_base_url"],
@@ -348,7 +353,10 @@ def _run_once_locked(stream: BinaryIO, config: dict[str, Any], *, slot: int | No
         denied = _denied_during_job(denied_before, _firewall_counters(miner_uid, config))
         log_path = results / "worker.log"
         log = _limited_read(log_path, MAX_LOG_BYTES, miner_uid) if log_path.exists() or log_path.is_symlink() else b""
-        if config.get('default_cpu_threads') is not None:
+        if 'cpu_per_job_millis' in config:
+            log=('[worker CPU budget] '+str(config['cpu_per_job_millis'])+' milli-CPUs; host reserve '
+                 +str(config['host_reserved_cpu_millis'])+' milli-CPUs\n').encode()+log
+        if thread_environment(config):
             log=('[worker thread defaults] '+' '.join(thread_environment(config))+'\n').encode()+log
         if denied:
             summary: dict[str, Any] = {"status": "security_violation", "artifact": None,
@@ -408,7 +416,7 @@ def _allocation_lock(lock_dir: Path, *, require_root_owned: bool = True):
         os.close(fd)
 
 
-def _inspect_slots(count: int, lock_dir: Path):
+def _inspect_slots(count: int, lock_dir: Path, *, cpu_budgets=False):
     """Called under the allocation lock; retain descriptors only for busy slots."""
     free, active = [], []
     for slot in range(count):
@@ -423,6 +431,21 @@ def _inspect_slots(count: int, lock_dir: Path):
                     or type(value["staging_bytes"]) is not int
                     or not 0 <= value["staging_bytes"] <= MAX_BUNDLE_BYTES):
                     raise ValueError('worker active slot identity is invalid')
+                if cpu_budgets:
+                    budget_fd = _lock_file(lock_dir / f'slot-{slot}.cpu.lock')
+                    try:
+                        try:
+                            fcntl.flock(budget_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        except BlockingIOError:
+                            budget = json.loads(os.read(budget_fd, 512))
+                            if (not isinstance(budget,dict) or set(budget)!={'package','cpu_millis'}
+                                or budget['package']!=value['package']
+                                or type(budget['cpu_millis']) is not int
+                                or not 100<=budget['cpu_millis']<=1_024_000):
+                                raise ValueError('Worker active CPU reservation is invalid')
+                            value['cpu_millis'] = budget['cpu_millis']
+                    finally:
+                        os.close(budget_fd)
                 active.append(value)
             else:
                 directory = JOBS_DIR / f'slot-{slot}'
@@ -434,20 +457,41 @@ def _inspect_slots(count: int, lock_dir: Path):
     return free, active
 
 
+def _slot_state(config, lock_dir, *, staging_bytes=0):
+    """Called under the shared allocation lock; all helpers share CPU ownership."""
+    total, available = memory_info()
+    capacity_cpu = cpu_info() if 'cpu_per_job_millis' in config else None
+    count, admissions = admission_slots(config, total, available, cpu_millis=capacity_cpu)
+    inspected = 64 if capacity_cpu is not None else count
+    free, active = _inspect_slots(inspected, lock_dir, cpu_budgets=capacity_cpu is not None)
+    quarantined = inspected - len(free) - len(active) if capacity_cpu is not None else 0
+    free = [slot for slot in free if slot < count]
+    if capacity_cpu is not None:
+        # Older running jobs have no declared CPU budget. They must drain before
+        # a CPU-aware job can start. Unconfirmed leftovers also fail closed.
+        reserved_cpu = sum(item.get('cpu_millis', capacity_cpu) for item in active)
+        reserved_cpu += quarantined * capacity_cpu
+        remaining_cpu = max(0, capacity_cpu - config['host_reserved_cpu_millis'] - reserved_cpu)
+        admissions = min(admissions, remaining_cpu // config['cpu_per_job_millis'],
+                         max(0, count - len(active) - quarantined))
+    reserved = sum(config['memory_per_job_bytes'] + item['staging_bytes'] for item in active)
+    reserved += quarantined * (config['memory_per_job_bytes'] + MAX_BUNDLE_BYTES)
+    remaining = total - config['host_reserved_memory_bytes'] - reserved - staging_bytes
+    admissions = min(admissions, max(0, remaining // config['memory_per_job_bytes']), len(free))
+    return count, free, active, admissions, capacity_cpu
+
+
 def worker_capacity(config: dict, lock_dir: Path = LOCK_DIR) -> dict:
     if os.geteuid() != 0:
         raise PermissionError("worker capacity must run as root")
     if config['schema_version'] != SCHEMA:
         return {'schema_version': 'claims_worker_capacity_v1', 'slots': 1, 'available_slots': 1}
-    total, available = memory_info()
-    count, admissions = memory_slots(config, total, available)
     with _allocation_lock(lock_dir):
-        free, active = _inspect_slots(count, lock_dir)
-        remaining = (total - config['host_reserved_memory_bytes']
-                     - sum(config['memory_per_job_bytes'] + item['staging_bytes'] for item in active))
-        admissions = min(admissions, max(0, remaining // config['memory_per_job_bytes']))
-    return {'schema_version': 'claims_worker_capacity_v1', 'slots': count,
-            'available_slots': min(len(free), admissions),
+        count, _, _, admissions, capacity_cpu = _slot_state(config, lock_dir)
+    return {**({'cpu_capacity_millis':capacity_cpu, 'cpu_per_job_millis':config['cpu_per_job_millis'],
+                'host_reserved_cpu_millis':config['host_reserved_cpu_millis']} if capacity_cpu is not None else {}),
+            'schema_version': 'claims_worker_capacity_v1', 'slots': count,
+            'available_slots': admissions,
             'memory_per_job_bytes': config['memory_per_job_bytes'],
             'host_reserved_memory_bytes': config['host_reserved_memory_bytes']}
 
@@ -455,24 +499,34 @@ def worker_capacity(config: dict, lock_dir: Path = LOCK_DIR) -> dict:
 @contextmanager
 def execution_slot(config: dict, package: str, lock_dir: Path = LOCK_DIR, *, require_root_owned: bool = True, staging_bytes: int = 0):
     descriptor = None
+    cpu_descriptor = None
     try:
         with _allocation_lock(lock_dir, require_root_owned=require_root_owned):
-            total, available = memory_info()
-            count, admissions = memory_slots(config, total, available)
-            free, active = _inspect_slots(count, lock_dir)
-            reserved = sum(config['memory_per_job_bytes'] + value['staging_bytes'] for value in active)
-            if (not free or not admissions or
-                reserved + config['memory_per_job_bytes'] + staging_bytes > total - config['host_reserved_memory_bytes']):
-                raise RuntimeError('worker is already processing a job: no memory slot available')
+            _, free, active, admissions, _ = _slot_state(config, lock_dir, staging_bytes=staging_bytes)
+            if not admissions:
+                raise RuntimeError('worker is already processing a job: no CPU/memory slot available'
+                                   if 'cpu_per_job_millis' in config else
+                                   'worker is already processing a job: no memory slot available')
             if any(value['package'] != package for value in active):
                 raise RuntimeError('worker is already processing a job: another package is active')
             slot = free[0]
             descriptor = _lock_file(lock_dir / f'slot-{slot}.lock')
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
             os.ftruncate(descriptor, 0)
-            os.write(descriptor, json.dumps({"package": package, "staging_bytes": staging_bytes}).encode())
+            value = {"package": package, "staging_bytes": staging_bytes}
+            os.write(descriptor, json.dumps(value).encode())
+            if 'cpu_per_job_millis' in config:
+                cpu_descriptor = _lock_file(lock_dir / f'slot-{slot}.cpu.lock')
+                fcntl.flock(cpu_descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                os.ftruncate(cpu_descriptor, 0)
+                os.write(cpu_descriptor, json.dumps({'package':package,
+                    'cpu_millis':config['cpu_per_job_millis']}).encode())
         yield slot
     finally:
+        # Release the CPU witness first. A still-busy base slot without that
+        # witness is conservatively treated as a legacy job, never as free CPU.
+        if cpu_descriptor is not None:
+            os.close(cpu_descriptor)
         if descriptor is not None:
             os.close(descriptor)
 

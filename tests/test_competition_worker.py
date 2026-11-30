@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 import zipfile
 
 import pytest
@@ -173,3 +174,31 @@ def test_setup_process_timeout_is_infrastructure_and_never_executes_miner(tmp_pa
         wheelhouse=wheelhouse,inference_base_url='https://gateway/v1',paper_key='key')
     assert result.status=='infrastructure_fault' and result.detail=='setup_timeout:'+phase
     assert calls==(['venv'] if phase=='venv' else ['venv','install'])
+
+
+def test_worker_forwards_only_validated_thread_defaults_to_setup_and_execution(tmp_path,monkeypatch):
+    from competition import worker
+    package=tmp_path/'probe-0.0.1-py3-none-any.whl';package.write_bytes(b'fixture')
+    request=tmp_path/'request.json';request.write_text('{}');wheelhouse=tmp_path/'wheels';wheelhouse.mkdir()
+    names=('DOCLING_NUM_THREADS','OMP_NUM_THREADS','MKL_NUM_THREADS','OPENBLAS_NUM_THREADS','OPENCV_FOR_THREADS_NUM')
+    for name in names:monkeypatch.setenv(name,'1')
+    monkeypatch.setenv('HOST_ADMIN_SECRET','must-not-enter-package')
+    monkeypatch.setenv('PYTHONPATH','/untrusted-host-path')
+    phases=[]
+    def phase(command,**kwargs):
+        phases.append(kwargs['label']);env=kwargs['env']
+        assert all(env[name]=='1'for name in names)
+        assert 'HOST_ADMIN_SECRET'not in env and 'PYTHONPATH'not in env
+        if kwargs['label']=='execute':Path(command[-1]).write_text('{}')
+        return 0,0
+    monkeypatch.setattr(worker,'_phase',phase)
+    args=dict(package_path=package,entrypoint='probe.main:main',request_path=request,
+        output_path=tmp_path/'output.json',work_dir=tmp_path/'work',log_path=tmp_path/'worker.log',
+        wheelhouse=wheelhouse,inference_base_url='https://gateway.example/v1',paper_key='offline-test')
+    # The empty artifact is intentionally invalid; all three process phases
+    # must still receive the reviewed environment before output validation.
+    assert worker.run_one_paper(**args).status=='invalid_output'
+    assert phases==['venv','install','execute']
+    for bad in ('0','129','1 HOME=/root','١'):
+        monkeypatch.setenv('DOCLING_NUM_THREADS',bad)
+        with pytest.raises(ValueError,match='thread environment'):worker.run_one_paper(**args)

@@ -144,6 +144,15 @@ def run_one_paper(
         cache_path = os.environ.get(cache_key)
         if cache_path and Path(cache_path).is_dir():
             environment[cache_key] = cache_path
+    # Pass only reviewed thread defaults through the otherwise clean environment.
+    # No arbitrary host variables, infrastructure credentials or Python paths.
+    for name in ('DOCLING_NUM_THREADS','OMP_NUM_THREADS','MKL_NUM_THREADS',
+                 'OPENBLAS_NUM_THREADS','OPENCV_FOR_THREADS_NUM'):
+        value=os.environ.get(name)
+        if value is not None:
+            if not value.isascii() or not value.isdecimal() or not 1<=int(value)<=128:
+                raise ValueError('worker thread environment is invalid')
+            environment[name]=value
     venv_dir = work_dir / "venv"
     started = time.monotonic()
     install_deadline = started + install_timeout_seconds

@@ -655,3 +655,49 @@ completions after 331 seconds before cancellation. Three longer public PDFs also
 retained matching outputs, although single-job latency increased. This does not
 change memory caps, job admission, CPU isolation or promise dedicated cores. It
 is disabled unless explicitly configured, and packages can override the defaults.
+
+
+CPU-aware worker admission is also available with the paired host-control fields
+`cpu_per_job_millis` and `host_reserved_cpu_millis`. Effective slots are the
+minimum of the configured ceiling, full-memory reservations, and
+`floor((effective milli-CPUs - host reserve) / milli-CPUs per job)`. Effective CPU
+capacity respects online CPUs, affinity and visible cgroup-v2 ancestor quotas.
+A one-CPU package budget plus one CPU of host headroom yields 15 slots on a
+16-vCPU host and three on a 4-vCPU host, subject to available RAM.
+
+The package cgroup receives the corresponding hard `CPUQuota`, covering setup,
+the package and its subprocesses. Unless overridden in trusted configuration,
+library thread defaults follow the whole-CPU portion of that budget (at least
+one). Package code can change its library settings but cannot raise the cgroup
+quota. This is shared CPU capacity, not pinned or dedicated physical cores.
+
+CPU reservations use a separate kernel-held ledger under the existing allocation
+lock. Memory, job ceilings, same-package isolation and UID separation remain in
+force across helper variants. Old jobs with no CPU reservation must drain;
+unconfirmed job leftovers block CPU-aware admission until cleaned. CPU shrink
+stops new admission without killing existing jobs. Install the new control
+modules on every helper before enabling the fields, preserve protected configs,
+and activate only after the worker is idle. Never modify a frozen validator
+runtime or past round score to deploy this worker-only policy.
+
+
+A fixed-workload CPU-budget comparison on the 16-vCPU worker used 16 identical
+six-page public PDFs, fresh parser processes, full-page OCR, accurate tables and
+the existing 4 GiB memory cap:
+
+| Per-job CPU budget | Concurrent slots | Completed | Whole workload | Median job | Total CPU seconds |
+|---|---:|---:|---:|---:|---:|
+| 1 vCPU | 15 | 16/16 | 250.5 s | 141.3 s | 2,210.7 |
+| 2 vCPUs | 7 | 16/16 | 245.5 s | 86.3 s | 2,503.5 |
+
+All 32 jobs produced the same Markdown/CSV hash as the earlier default-parser
+run. The starting policy uses one CPU per job plus one CPU of host headroom:
+throughput was similar, one-CPU jobs used less total CPU time, and more jobs can
+overlap during network waits. Two CPUs improved individual parser latency. This
+is a parser benchmark, not a complete miner throughput guarantee.
+
+End-to-end offline sandbox probes on both host sizes verify that the CPU quota
+is enforced and that the five reviewed thread defaults survive the guest's
+clean-environment boundary through setup and execution. Other host variables
+and Python paths remain excluded. The test also checks separate UIDs, denied
+cross-slot key reads, memory enforcement, cleanup and slot reuse after OOM.

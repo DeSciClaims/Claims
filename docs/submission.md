@@ -70,3 +70,19 @@ Scientific schema v1.1 rounds use `claims_competition_evaluation_export_v3` and 
 All rounds include `scores` and `paired_scores`. Legacy rounds also retain `eligibility_gate_decisions`, `silver_evaluations`, and `silver_coverage_matches` for their Silver candidates, adjudications and coverage matches.
 
 For development rehearsals, use `https://claims-uploads-dev.vercel.app` with the same signed routes and `network="testnet"`. The production and dev services read separate databases; use the service where the round was submitted. The dashboard does not authenticate download requests.
+
+
+### CPU-aware worker admission
+
+Workers can enforce an explicit per-package CPU budget alongside the existing
+memory limit. When enabled, a package's setup and execution processes share one
+cgroup CPU quota, including child processes. The worker admits only as many jobs
+as its CPU budget, RAM reservations and configured maximum allow. CPU-aware
+admission does not reserve pinned physical cores. Library thread defaults are
+provided for Docling, OpenMP, MKL, OpenBLAS and OpenCV; changing these in a package
+does not increase its enforced CPU quota. The effective CPU budget is recorded
+in package logs. Capacity can be lower than the configured maximum of 40 jobs
+on a 16-vCPU worker. The initial enabled policy uses one vCPU per package and reserves one vCPU for
+the host: up to 15 simultaneous jobs on a 16-vCPU worker and three on a 4-vCPU
+worker, subject to available memory. This quota also applies when the worker is
+otherwise idle; it is a maximum CPU rate, not an exclusive-core guarantee.

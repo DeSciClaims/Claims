@@ -42,7 +42,9 @@ def main():
         raise SystemExit("root required for the explicit Linux sandbox probe")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--papers", type=int, default=2)
-    count = parser.parse_args().papers
+    parser.add_argument("--control-config", type=Path)
+    options=parser.parse_args()
+    count = options.papers
     if not 2 <= count <= 64:
         raise SystemExit("probe needs 2..64 memory-admitted papers")
     root = Path(
@@ -52,7 +54,7 @@ def main():
     created_users = []
     created_chains = []
     config = {
-        **control.load_config(),
+        **(control.load_config(options.control_config) if options.control_config else control.load_config()),
         "schema_version": "claims_worker_control_v2",
         "memory_per_job_bytes": 4 * 1024**3,
         "host_reserved_memory_bytes": 8 * 1024**3,
@@ -62,10 +64,10 @@ def main():
     control.JOBS_DIR.mkdir(mode=0o755)
     control.LOCK_DIR = root / "locks"
     try:
-        from competition.worker_capacity import memory_info, memory_slots
+        from competition.worker_capacity import memory_info, admission_slots
 
-        assert memory_slots(config, *memory_info())[1] >= count, (
-            "insufficient RAM for requested probe"
+        assert admission_slots(config, *memory_info())[1] >= count, (
+            "insufficient CPU/RAM for requested probe"
         )
         for slot in range(count):
             user = f"claims-miner-{slot}"
@@ -113,13 +115,16 @@ from pathlib import Path
 def main():
  p=argparse.ArgumentParser();p.add_argument('--request');p.add_argument('--output');a=p.parse_args()
  request=json.loads(Path(a.request).read_text());start=time.monotonic()
+ cgroup=next(line[3:]for line in Path('/proc/self/cgroup').read_text().splitlines()if line.startswith('0::'))
+ cpu_quota=(Path('/sys/fs/cgroup')/cgroup.lstrip('/')/'cpu.max').read_text().strip()
  if request['paper']['paper_id']=='oom-probe':
   allocation=bytearray(400*1024**2)
  time.sleep(float(request['paper']['abstract']))
  artifact={'paper':request['paper'],
   'logic':{'claims':[{'claim_id':'C1','statement':'Offline fixture result','conditions':'Probe','status':'supported','falsification_criteria':'Probe fails'}]},
   'evidence':{},'trace':{'node_id':'root','node_type':'extraction','summary':'Probe'},'src':{},
-  'probe':{'start':start,'end':time.monotonic(),'uid':os.getuid()}}
+  'probe':{'start':start,'end':time.monotonic(),'uid':os.getuid(),'cpu_quota':cpu_quota,
+           'docling_threads':os.getenv('DOCLING_NUM_THREADS')}}
  Path(a.output).write_text(json.dumps(artifact))
 """,
             )
@@ -201,6 +206,11 @@ def main():
             assert r["status"] == "completed", r["detail"]
             assert r["denied_egress_packets"] == 0
         probes = [r["artifact"]["probe"] for r in results]
+        if 'cpu_per_job_millis' in config:
+            for probe in probes:
+                quota,period=probe['cpu_quota'].split()
+                assert quota!='max' and int(quota)*1000//int(period)==config['cpu_per_job_millis']
+                assert int(probe['docling_threads'])==max(1,config['cpu_per_job_millis']//1000)
         assert len({p["uid"] for p in probes}) == count
         assert max(p["start"] for p in probes) < min(p["end"] for p in probes), (
             "package execution must overlap"
@@ -265,6 +275,8 @@ def main():
                 {
                     "status": "passed",
                     "concurrent_papers": count,
+                    "cpu_quota_enforced": "cpu_per_job_millis" in config,
+                    "cpu_per_job_millis": config.get("cpu_per_job_millis"),
                     "separate_uids": True,
                     "cross_key_reads_denied": True,
                     "job_cleanup": True,

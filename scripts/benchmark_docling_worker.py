@@ -14,8 +14,12 @@ import pwd
 import resource
 import statistics
 import subprocess
+import sys
 import time
 import uuid
+
+# Use the reviewed staged control code, not an older installed helper.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
 def guest(pdf, output, threads=None):
@@ -32,7 +36,8 @@ def guest(pdf, output, threads=None):
     import cv2
     usage = resource.getrusage(resource.RUSAGE_SELF)
     children = resource.getrusage(resource.RUSAGE_CHILDREN)
-    report = {'wall_seconds': time.monotonic() - started,
+    from competition.worker_capacity import cgroup_cpu_millis
+    report = {'cgroup_cpu_millis':cgroup_cpu_millis(), 'wall_seconds': time.monotonic() - started,
               'cpu_seconds': usage.ru_utime + usage.ru_stime + children.ru_utime + children.ru_stime,
               'peak_rss_mib': usage.ru_maxrss / 1024,
               'source_sha256': result['source_sha256'], 'tables': len(result['tables']),
@@ -58,6 +63,13 @@ def run_worker(args):
     if os.getuid() != 0:
         raise ValueError('Host coordinator needs root to create restricted transient units')
     config = json.loads(args.control_config.read_text())
+    if getattr(args, 'cpu_per_job_millis', None) is not None:
+        config = {**config, 'cpu_per_job_millis':args.cpu_per_job_millis,
+                  'host_reserved_cpu_millis':args.host_reserved_cpu_millis}
+        from competition.worker_capacity import admission_slots, memory_info
+        effective, _ = admission_slots(config, *memory_info())
+        if any(count > effective for count in args.concurrency):
+            raise ValueError('Benchmark concurrency exceeds CPU-aware admission')
     if config['memory_per_job_bytes'] != 4294967296:
         raise ValueError('Benchmark expects the existing 4 GiB worker profile')
     if any(n < 1 or n > config['max_parallel_jobs'] for n in args.concurrency):
@@ -80,17 +92,21 @@ def run_worker(args):
                   'mechanism':'environment_only'if args.thread_env_only else'python_and_environment'},
               'scope': 'parser only; no package install or LLM calls',
               'cache_policy': 'fresh process per job; shared host filesystem cache is not flushed',
+              'cpu_admission': {key:config[key]for key in ('cpu_per_job_millis','host_reserved_cpu_millis')if key in config},
+              'jobs_per_wave':getattr(args,'jobs_per_wave',None),
               'waves': []}
 
-    def run_job_in_slot(wave, slot):
+    def run_job_in_slot(wave, slot, job_index):
         account = pwd.getpwnam('claims-miner-' + str(slot))
-        output = args.output / (str(wave) + '-' + str(slot))
+        output = args.output / (str(wave) + '-' + str(job_index))
         output.mkdir(mode=0o700); os.chown(output, account.pw_uid, account.pw_gid)
-        unit = f'claims-parser-bench-{run_id}-{wave}-{slot}'
+        unit = f'claims-parser-bench-{run_id}-{wave}-{job_index}'
+        from competition.worker_capacity import cpu_properties
         command = ['systemd-run', '--quiet', '--wait', '--pipe', '--unit=' + unit,
             '--uid=' + account.pw_name, '--property=KillMode=control-group',
             '--property=RuntimeMaxSec=3600', '--property=MemoryMax=4294967296',
             '--property=MemorySwapMax=0', '--property=TasksMax=128', '--property=OOMPolicy=stop',
+            *cpu_properties(config),
             '--property=NoNewPrivileges=yes', '--property=PrivateTmp=yes', '--property=PrivateIPC=yes',
             '--property=PrivateNetwork=yes', '--property=ProtectHome=yes',
             '--property=ProtectSystem=strict', '--property=ProtectProc=invisible',
@@ -111,11 +127,11 @@ def run_worker(args):
         with (output / 'driver.log').open('wb') as log:
             result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT)
         metrics = output / 'metrics.json'
-        return {'slot': slot, 'exit_code': result.returncode,
+        return {'slot': slot, 'job_index':job_index, 'exit_code': result.returncode,
                 'host_wall_seconds': time.monotonic() - started,
                 'metrics': json.loads(metrics.read_text()) if metrics.exists() else None}
 
-    def run_job(wave, _):
+    def run_job(wave, job_index):
         # Cooperate with the ordinary worker allocator. Its same-package rule
         # prevents a different miner package from sharing these accounts while
         # a diagnostic wave holds slots. No admission configuration changes.
@@ -123,19 +139,19 @@ def run_worker(args):
         package = hashlib.sha256(('parser-benchmark:' + run_id).encode()).hexdigest()
         with execution_slot(config, package) as slot:
             _require_idle_miner(pwd.getpwnam('claims-miner-' + str(slot)).pw_uid)
-            return run_job_in_slot(wave, slot)
+            return run_job_in_slot(wave, slot, job_index)
 
     for wave, count in enumerate(args.concurrency):
         if active_package_jobs():
             raise RuntimeError('Package work appeared; refusing another benchmark wave')
         started = time.monotonic()
         with ThreadPoolExecutor(max_workers=count) as pool:
-            jobs = list(pool.map(lambda slot: run_job(wave, slot), range(count)))
+            jobs = list(pool.map(lambda index: run_job(wave, index), range(getattr(args,'jobs_per_wave',None) or count)))
         elapsed = time.monotonic() - started
         passed = [job for job in jobs if job['exit_code'] == 0 and job['metrics'] is not None]
         latency = [job['host_wall_seconds'] for job in passed]
         summary = {'concurrency': count, 'jobs': jobs, 'completed': len(passed),
-                   'failed': count - len(passed), 'wave_seconds': elapsed,
+                   'failed': len(jobs) - len(passed), 'wave_seconds': elapsed,
                    'papers_per_minute': 60 * len(passed) / elapsed,
                    'median_job_seconds': statistics.median(latency) if latency else None,
                    'max_job_seconds': max(latency) if latency else None,
@@ -153,12 +169,17 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--expected-sha256')
     parser.add_argument('--concurrency', nargs='+', type=int, default=[1, 10, 40])
+    parser.add_argument('--jobs-per-wave',type=int,help='Fixed workload size; refill CPU-aware slots until all jobs finish')
+    parser.add_argument('--cpu-per-job-millis',type=int,help='Ephemeral admission and hard CPU quota, never writes the worker policy')
+    parser.add_argument('--host-reserved-cpu-millis',type=int,default=1000)
     parser.add_argument('--threads', type=int, help='Diagnostic-only bounded inference/library threads per process')
     parser.add_argument('--thread-env-only',action='store_true',help='Test inherited environment defaults without Python thread setters')
     parser.add_argument('--control-config', type=Path, default=Path('/etc/claims-worker/control.json'))
     parser.add_argument('--runtime', type=Path, default=Path('/opt/claims-worker-scientific-20261125'))
     parser.add_argument('--python', type=Path, default=Path('/opt/claims-worker/venv/bin/python'))
     args = parser.parse_args()
+    if args.jobs_per_wave is not None and not 1 <= args.jobs_per_wave <= 64:
+        parser.error('--jobs-per-wave must be between 1 and 64')
     if args.threads is not None and args.threads < 1:
         parser.error('--threads must be positive')
     if args.guest:
