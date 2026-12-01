@@ -6,9 +6,10 @@ from .production_handoff import FilesystemProductionReleaseStore
 
 class ProductionExecutionCheckpoints(FilesystemProductionReleaseStore):
     max_bytes = 16_000_000
+    attempt_numbers = (1, 2)
 
     def _path(self, job_id, attempt):
-        if not re.fullmatch(r'[0-9a-f]{64}', job_id) or type(attempt) is not int or attempt not in {1, 2}:
+        if not re.fullmatch(r'[0-9a-f]{64}', job_id) or type(attempt) is not int or attempt not in self.attempt_numbers:
             raise ValueError('invalid production checkpoint identity')
         return self.root / f'{job_id}-attempt-{attempt}.json'
 
@@ -32,7 +33,7 @@ class ProductionExecutionCheckpoints(FilesystemProductionReleaseStore):
 
     def find(self, job_id):
         candidates = []
-        for attempt in (1, 2):
+        for attempt in self.attempt_numbers:
             path = self._path(job_id, attempt)
             if path.exists():
                 candidates.append((path.stat().st_mtime_ns, self.load(job_id, attempt)))

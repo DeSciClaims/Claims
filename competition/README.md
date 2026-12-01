@@ -643,3 +643,32 @@ while the newest round is still awaiting its independent Gold review. Set
 `claims_competition_weights_independent: true` for that validator's opt-in
 infra unit. Its normal validator weight path must also be disabled with
 `--claims.external-competition-weights`.
+
+### Versioned production campaigns
+
+A corpus campaign pins one published winner and a frozen list of paper/PDF
+versions. It has its own private output history, leases, retries, costs and
+progress. It does not update the normal production winner pointer or weights.
+The controller verifies the publication signature, frozen final-stage entrant,
+sealed upload and package checksum before execution. Campaigns can run a
+published winner independently of the normal production handoff schedule.
+
+Campaign tracking uses the Supabase campaign tables and the controller-only
+`/internal/competition/production/campaigns/action` API. Create requires the full
+configuration matching the published configuration hash. Add targets in batches,
+then seal against the ordered `(paper_id, source_sha256, source_url)` manifest
+checksum before any lease can be issued. First admissions reserve the frozen
+per-paper inference allowance; retries retain their prior usage. Original
+scientific JSON and table CSVs are archived losslessly in private Hippius storage
+and verified by authenticated full-body checksum readback before completion.
+Mechanical delivery is checked; no production scientific adjudication is implied.
+
+Run `scripts/run_production_campaign.py` with an explicit campaign ID, network,
+backend URL, worker ID and bounded `--max-attempts`. `--check` verifies and pins
+package bytes and checks worker capacity without issuing inference keys or
+claiming jobs. The dedicated worker must have the scientific-capable harness.
+Do not run a continuous production coordinator on the same sandbox concurrently.
+
+Admin `/admin/production` displays each campaign separately. The public count is
+a distinct-paper union of successful legacy and campaign extractions; additional
+versions, retries and failures never increase it. Prior artifacts are retained.
