@@ -56,15 +56,21 @@ def create_scientific_policy(row,backend,configuration):
     store=RemoteStore(_root(),backend);spec=configuration['scientific_scoring']
     from .scientific_first_round import configured_policy
     first_round_scoring=configured_policy(configuration,row['round_id'])
+    from .scientific_production_scoring import configured_policy as official_policy
+    official_scoring=official_policy(configuration,row['round_id'])
     settings=store.load(FileRef.model_validate(spec['settings'],strict=True),FrozenSettings)
     if spec.get('settings_sha256')!=sha(canonical(settings)):raise ValueError('Scientific settings binding differs')
     execution=json.loads(store.read(settings.execution_policy))
+    if official_scoring is not None and execution.get('mode')!='official_scientific_production':
+        raise ValueError('Official scoring requires the frozen production execution mode')
     optimized=spec.get('optimized_validation')
     if optimized is not None:
         from validator.scientific_result_v1.source_tasks.budgeted_validation import profile
         profile(optimized)
-        if first_round_scoring is None or spec.get('experimental_launch') is None:
-            raise ValueError('Optimized validation requires explicit experimental advisory activation')
+        if optimized.get('competition_eligible') is True and official_scoring is None:
+            raise ValueError('Production validation profile requires official round scoring')
+        if first_round_scoring is None or (official_scoring is None and spec.get('experimental_launch') is None):
+            raise ValueError('Optimized validation requires explicit production scoring or experimental advisory activation')
     if execution.get('budgeted_validation')!=optimized:
         raise ValueError('Optimized validation differs from frozen execution policy')
     from validator.scientific_result_v1.source_tasks.identity import runtime_descriptor
@@ -91,7 +97,11 @@ def create_scientific_policy(row,backend,configuration):
         if spec.get('scientific_accuracy_policy')!='unmeasured_without_truth_corpus':
             raise ValueError('Scientific policy must disclose the waived truth-corpus requirement and unmeasured accuracy')
         launch = spec.get('experimental_launch')
-        if launch is not None:
+        if official_scoring is not None:
+            # The frozen, owner-approved normal-round policy is explicit authorization.
+            # It does not manufacture a passed qualification report or change old rounds.
+            if row.get('network')!='mainnet':raise ValueError('Official production scoring requires mainnet')
+        elif launch is not None:
             if first_round_scoring is None or row.get('incumbent_hotkey') is not None:
                 raise ValueError('Experimental launch requires the explicit first-round advisory policy and reference baseline')
             from .scientific_launch import validate_launch
@@ -110,7 +120,9 @@ def create_scientific_policy(row,backend,configuration):
     if controls is not None:
         from validator.scientific_result_v1.source_tasks.local_runtime_controls import validate
         validate(controls)
-        if first_round_scoring is None:raise ValueError('Explicit runtime controls require advisory first-round scoring')
+        if controls['kind']=='claims_scientific_runtime_controls_v1' and official_scoring is None:
+            raise ValueError('Production runtime controls require official scoring')
+        if first_round_scoring is None:raise ValueError('Explicit runtime controls require a round-bound failure-tolerant scoring policy')
         from .shared_request_gate import SharedRequestGate
         request_gate=_REQUEST_GATES.setdefault((str(_root()),row['configuration_sha256']),
             SharedRequestGate(_root()/'llm-request-slots',controls['shared_max_llm_requests']))

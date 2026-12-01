@@ -9,11 +9,16 @@ def required_eligible_papers(configuration, network, stage, planned):
         raise ValueError('Invalid scientific stage or planned sample')
     raw=configuration.get('scientific_scoring',{}).get('recovery',{}).get('eligibility')
     if raw is None:return planned
-    scoped=isinstance(raw,dict) and raw.get('schema_version')=='claims_common_eligibility_v2'
+    scoped=isinstance(raw,dict) and raw.get('schema_version') in {'claims_common_eligibility_v2','claims_common_eligibility_v3'}
     if (not isinstance(raw,dict) or set(raw)!=({'schema_version','minimum_fraction','minimum_papers_by_stage'}|({'round_id'} if scoped else set()))
-        or raw['schema_version'] not in {'claims_common_eligibility_v1','claims_common_eligibility_v2'}):
+        or raw['schema_version'] not in {'claims_common_eligibility_v1','claims_common_eligibility_v2','claims_common_eligibility_v3'}):
         raise ValueError('Invalid frozen common eligibility policy')
-    if scoped:
+    if scoped and raw['schema_version']=='claims_common_eligibility_v3':
+        from .scientific_production_scoring import configured_policy
+        official=configured_policy(configuration,raw['round_id'])
+        if network!='mainnet' or official is None or raw['minimum_fraction']!={'numerator':1,'denominator':2}:
+            raise ValueError('Reduced production paper minima require round-bound official scoring approval')
+    elif scoped:
         spec=configuration.get('scientific_scoring',{});advisory=spec.get('first_round_scoring',{})
         if (network!='mainnet' or advisory.get('kind')!='claims_first_round_conservative_v1'
             or advisory.get('round_id')!=raw['round_id'] or spec.get('experimental_launch',{}).get('round_id')!=raw['round_id']

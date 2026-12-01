@@ -5,7 +5,7 @@ import pytest
 from tests.source_tasks.test_source_scoring import generated  # noqa: F401
 from tests.source_tasks.test_source_scoring import test_full_p005_pool_freezes_exact_scores_and_replays_without_provider as run_example
 from validator.scientific_result_v1.source_tasks.contracts import ErrorRecord
-from validator.scientific_result_v1.source_tasks.errors import BUDGETED_HOLD_CODE, validate_error
+from validator.scientific_result_v1.source_tasks.errors import BUDGETED_HOLD_CODE, OFFICIAL_HOLD_CODE, validate_error
 
 replay_module = importlib.import_module('validator.scientific_result_v1.source_tasks.replay')
 
@@ -119,3 +119,15 @@ def test_separate_reader_preserves_frozen_runtime_and_requires_round_authorizati
                 install(directory=directory, manifest=manifest, round_id='other-round')
             with pytest.raises(ValueError, match='authorized|approved'):
                 scientific_lineage.replay(store, ref)
+
+
+def test_official_marker_replays_without_promoting_strict_completion(frozen):
+    store, receipt = frozen
+    official = marker(code=OFFICIAL_HOLD_CODE)
+    validate_error(official)
+    with pytest.raises(ValueError, match='Unregistered'):
+        validate_error(official.model_copy(update={'stage':'MECHANICAL'}))
+    candidate = held(receipt).model_copy(update={'hold_reasons':[official]})
+    assert replay_module.replay(store, store.put(candidate)) == candidate
+    with pytest.raises(ValueError, match='must remain HOLD'):
+        replay_module.replay(store,store.put(receipt.model_copy(update={'hold_reasons':[official]})))

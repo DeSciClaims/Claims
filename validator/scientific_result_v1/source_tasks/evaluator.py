@@ -262,8 +262,11 @@ class PaperEvaluator:
         vectors = []
         held = []
         if getattr(self.ops,'budgeted_profile',None) is not None:
-            held.append(ErrorRecord(category='EVALUATOR',code='BUDGETED_DIAGNOSTIC_ONLY',stage='VERIFICATION',
-                message='Experimental indexed retrieval and batched judgments are not qualified guide validation',
+            official=self.ops.budgeted_profile.get('competition_eligible') is True
+            held.append(ErrorRecord(category='EVALUATOR',
+                code='OFFICIAL_CONSERVATIVE_SCORING' if official else 'BUDGETED_DIAGNOSTIC_ONLY',stage='VERIFICATION',
+                message=('Official Q is retained in a separate conservative score receipt; strict guide completion is not asserted'
+                         if official else 'Experimental indexed retrieval and batched judgments are not qualified guide validation'),
                 retryable=False,output_refs=[]))
         allbuckets = []
         selections = []

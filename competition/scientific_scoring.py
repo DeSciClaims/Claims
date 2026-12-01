@@ -122,7 +122,7 @@ def adapt_common_exclusion(receipt,receipt_ref,exclusion_ref,*,store,hotkey_by_a
 
 def adapt_first_round_score(receipt, receipt_ref, score_ref, *, scoring_policy,
                            store, hotkey_by_alias, baseline_alias, challenger_aliases, usage=()):
-    from .scientific_first_round import verify_score_receipt, score_details, KIND
+    from .scientific_first_round import verify_score_receipt, score_details
     from validator.scientific_result_v1.source_tasks.contracts import FractionValue
     if store.load(receipt_ref, SampledSilverReceipt) != receipt:
         raise ValueError("Scientific receipt hash mismatch")
@@ -132,7 +132,7 @@ def adapt_first_round_score(receipt, receipt_ref, score_ref, *, scoring_policy,
     if (set(vectors) != expected or not expected <= hotkey_by_alias.keys()
             or len(set(hotkey_by_alias.values())) != len(hotkey_by_alias)):
         raise ValueError("Incomplete first-round score grid")
-    refs = {alias: store.put({"kind": KIND, "paper_id": receipt.binding.paper_id,
+    refs = {alias: store.put({"kind": scoring_policy["kind"], "paper_id": receipt.binding.paper_id,
             "score_receipt": score_ref.model_dump(mode="json"), **vector})
             for alias, vector in vectors.items()}
     scores = {hotkey_by_alias[alias]: float(FractionValue(**vector["score"]).fraction())

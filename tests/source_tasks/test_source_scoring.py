@@ -732,6 +732,26 @@ def test_full_p005_pool_freezes_exact_scores_and_replays_without_provider(
         wrong=[{**r,'challenger_score':1.0} for r in result.pair_rows]
         with pytest.raises(ValueError,match='differ'):
             verify_current_grid('r1','final',backend=PartialBackend(),pairs=wrong)
+        # The official policy retains the exact scientific judgments and arithmetic,
+        # while binding its own normal-round receipt and public scoring status.
+        from competition.scientific_production_scoring import production_policy,KIND
+        official=production_policy('r1')
+        official_ref=retain_score_receipt(store,ref,operation.failure_tolerance_projection,official)
+        official_result=adapt_first_round_score(receipt,ref,official_ref,scoring_policy=official,store=store,
+            hotkey_by_alias={'a':'reference','b':'challenger'},baseline_alias='a',challenger_aliases=['b'])
+        assert official_ref!=score_ref
+        assert official_result.scores_by_hotkey==result.scores_by_hotkey
+        details=official_result.score_details_by_hotkey['challenger']
+        assert details['scoring_policy']==KIND and details['evaluation_status']=='SCORED'
+        assert not details['coverage_target_met']
+        class OfficialBackend(PartialBackend):
+            def get_round(self,_):return {'configuration_sha256':'1'*64,'rules_public':{
+                'policy':{'validation_protocol':PROTOCOL},'configuration':{'scientific_scoring':{'production_scoring':official}}}}
+            def get_paper_evaluation(self,*args):
+                value=super().get_paper_evaluation(*args)
+                value['result_private']['silver']['first_round_score']=official_ref.model_dump(mode='json')
+                return value
+        assert len(verify_current_grid('r1','final',backend=OfficialBackend(),pairs=official_result.pair_rows))==1
     if expected is None:
         assert receipt.state=='HOLD'
         assert all(v.score is None for v in receipt.paper_scores)

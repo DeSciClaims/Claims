@@ -1,3 +1,16 @@
+> **Owner-approved normal-round amendment, 2 December 2026:** an explicit,
+> round-bound `scientific_scoring.production_scoring` descriptor with kind
+> `claims_scientific_production_scoring_v1` makes the existing failure-tolerant
+> conservative Q the official competition score. Unresolved checks retain zero
+> credit in their original denominators; 80% completion is reporting only.
+> Confirmed mechanical failures remain zero. Normal incumbent and winner rules
+> apply. A separate verified production score receipt retains component bounds,
+> completion and evaluator failure causes; incomplete strict guide receipts remain
+> HOLD. Explicit eligibility policy `claims_common_eligibility_v3` permits the
+> owner-approved 50% common usable-paper minima (10 / 60 / 250). This authorization
+> does not assert a passed qualification pilot or measured scientific accuracy.
+> Older round configurations, receipts and weights remain unchanged.
+
 > **Owner-approved first-round amendment, 24 November 2026:** a round may explicitly
 > freeze `scientific_scoring.first_round_scoring.kind=claims_first_round_conservative_v1`,
 > bound to that exact round ID. In that round, 80% resolved evaluation weight

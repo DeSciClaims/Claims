@@ -70,13 +70,14 @@ def replay(store,ref,*,error_registry=None):
         if (p.round_id,p.paper_id,p.source_packet_sha256)!=(receipt.binding.round_id,receipt.binding.paper_id,receipt.binding.source_packet_sha256):
             raise ValueError('Submitted package scope changed')
     if error_registry is None:
-        from .errors import validate_error, BUDGETED_HOLD_CODE
+        from .errors import validate_error, BUDGETED_HOLD_CODE, OFFICIAL_HOLD_CODE
     else:
         validate_error = error_registry.validate_error
         BUDGETED_HOLD_CODE = error_registry.BUDGETED_HOLD_CODE
+        OFFICIAL_HOLD_CODE = getattr(error_registry,"OFFICIAL_HOLD_CODE","OFFICIAL_CONSERVATIVE_SCORING")
     for error in [*receipt.hold_reasons,*(e for g in receipt.deterministic_gates for e in g.errors),*(e for p in packages for e in p.errors)]:
         validate_error(error)
-    experimental_hold = any(error.code == BUDGETED_HOLD_CODE for error in receipt.hold_reasons)
+    experimental_hold = any(error.code in {BUDGETED_HOLD_CODE, OFFICIAL_HOLD_CODE} for error in receipt.hold_reasons)
     if experimental_hold and receipt.state != 'HOLD':
         raise ValueError('Experimental budgeted receipts must remain HOLD')
     pool=sha(canonical(sorted((p.model_dump(mode='json') for p in packages),key=lambda p:p['output_alias'])))

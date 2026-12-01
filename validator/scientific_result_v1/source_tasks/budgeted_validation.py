@@ -37,8 +37,11 @@ PROFILE = {**V11_PROFILE, 'kind':'claims_budgeted_validation_diagnostic_v12',
            'judging_batch_size':1,'generation_pointer_contract':'original_properties_locally_verified_v1'}
 
 
+PRODUCTION_PROFILE = {**PROFILE, 'kind':'claims_scientific_validation_v1', 'competition_eligible':True}
+
+
 def profile(value):
-    if value not in (PROFILE, V11_PROFILE, V10_PROFILE, V9_PROFILE, LEGACY_PROFILE):
+    if value not in (PRODUCTION_PROFILE, PROFILE, V11_PROFILE, V10_PROFILE, V9_PROFILE, LEGACY_PROFILE):
         raise ValueError('Unknown budgeted validation diagnostic profile')
     return dict(value)
 

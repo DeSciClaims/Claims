@@ -4,7 +4,7 @@
 def validate(value):
     required={'kind', 'shared_max_llm_requests', 'max_provider_attempts'}
     if (not required <= set(value) or set(value)-required-{'implementation_amendment','max_submissions_per_paper'}
-        or value['kind'] != 'claims_local_diagnostic_runtime_controls_v1'
+        or value['kind'] not in {'claims_local_diagnostic_runtime_controls_v1','claims_scientific_runtime_controls_v1'}
         or type(value['shared_max_llm_requests']) is not int
         or not 1 <= value['shared_max_llm_requests'] <= 500
         or type(value['max_provider_attempts']) is not int

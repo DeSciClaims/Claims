@@ -47,6 +47,24 @@ V28–V30 rules and receive source-grounded review when applicable.
 
 ## Zero, pending review and corrections
 
+**Official production policy (2 December 2026):** new normal mainnet rounds
+explicitly freeze `scientific_scoring.production_scoring` with kind
+`claims_scientific_production_scoring_v1` and their own round ID. Every output
+receives conservative Q: unresolved checks retain their original denominator
+weight and receive zero demonstrated credit. Confirmed mechanical failures remain
+G=0. The 80% completion target is reporting only; it cannot veto a score or winner.
+Completion and failure causes are retained separately from scientific correctness.
+The formula remains `Q = G × P × (7C + 2T) / 9`, or `G × P × C` without tables.
+Normal incumbent, advancement, code/team and tie rules apply. An explicitly frozen
+`claims_common_eligibility_v3` policy requires 50% usable common papers per stage
+(10/20, 60/120, 250/500). Source-side exclusions apply to every entrant equally.
+
+The owner approved making this scoring behavior official without claiming that
+judge accuracy or the previously unmet qualification pilot has been established.
+Strict incomplete guide receipts retain HOLD and null strict scores; a separate
+hash-bound production score receipt supplies official Q and is verified during
+ranking and publication. Historical advisory rounds retain their original policy.
+
 **First-round policy:** an explicitly opted-in round uses an **80% evaluation
 completion target as an advisory flag**, while every miner receives a conservative
 numeric ranking score even below it. Unknown checks retain their denominator

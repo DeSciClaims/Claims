@@ -25,12 +25,18 @@ def first_round_policy(round_id):
 
 
 def validate_policy(value, round_id):
+    from .scientific_production_scoring import KIND as OFFICIAL, validate_policy as validate_official
+    if isinstance(value,dict) and value.get('kind') == OFFICIAL:
+        return validate_official(value, round_id)
     if not isinstance(value,dict) or canonical(value) != canonical(first_round_policy(round_id)):
         raise ValueError("Invalid or differently scoped first-round scoring policy")
     return value
 
 
 def configured_policy(configuration, round_id):
+    from .scientific_production_scoring import configured_policy as official_policy
+    official = official_policy(configuration, round_id)
+    if official is not None:return official
     value = configuration.get("scientific_scoring", {}).get("first_round_scoring")
     return None if value is None else validate_policy(value, round_id)
 
@@ -88,7 +94,7 @@ def build_score_receipt(store, receipt_ref, diagnostic_ref, scoring_policy):
         case_events = [e for e in events if e["stage"] == "SCIENTIFIC_CASE"
                        and e.get("output_alias") == score["output_alias"]]
         resolved = [e for e in case_events if e["status"] == "COMPLETED"]
-        scores.append({"output_alias": score["output_alias"], "state": "CONSERVATIVE",
+        scores.append({"output_alias": score["output_alias"], "state": "CONSERVATIVE" if scoring_policy["kind"]==KIND else "SCORED",
             "gate": score["gate"], "score": score["exact"]["score"],
             "upper_bound": score["exact"]["upper_bound"],
             "components": {name: None if component is None else {
@@ -116,7 +122,7 @@ def build_score_receipt(store, receipt_ref, diagnostic_ref, scoring_policy):
     for row in operations.values():
         row["total"]=row["completed"]+row["unresolved"]
         row["completion_fraction"]={"numerator":row["completed"],"denominator":row["total"]}
-    return {"kind": KIND, "policy": scoring_policy, "strict_receipt": receipt_ref.model_dump(mode="json"),
+    return {"kind": scoring_policy["kind"], "policy": scoring_policy, "strict_receipt": receipt_ref.model_dump(mode="json"),
             "diagnostic_projection": diagnostic_ref.model_dump(mode="json"),
             "strict_receipt_state": receipt.state, "scores": scores,
             "stages": projected["stages"], "failure_categories": projected["failure_categories"],
@@ -139,7 +145,7 @@ def verify_score_receipt(store, score_ref, receipt_ref, scoring_policy):
 def score_details(value, score_ref, alias):
     """Public completion and uncertainty metadata alongside the ordinary numeric Q."""
     row = next(s for s in value["scores"] if s["output_alias"] == alias)
-    return {"evaluation_status": "CONSERVATIVE", "scoring_policy": KIND,
+    return {"evaluation_status": "CONSERVATIVE" if value["policy"]["kind"]==KIND else "SCORED", "scoring_policy": value["policy"]["kind"],
             "score_receipt": score_ref.model_dump(mode="json"),
             "coverage_target": "4/5", "coverage_target_met": row["coverage_target_met"],
             "gate": row["gate"], "upper_bound": row["upper_bound"],
