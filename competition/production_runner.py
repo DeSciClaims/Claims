@@ -46,6 +46,7 @@ def run_production_paper(
     key_lifetime_seconds: int = 3600,
     max_output_bytes: int = 10_000_000,
     checkpoints: Any = None,
+    output_schema: str = "agent_v1",
 ) -> dict[str, Any]:
     """Execute one claimed production job and complete it after key revocation.
 
@@ -55,6 +56,10 @@ def run_production_paper(
     """
     if network not in {"testnet", "mainnet"} or not worker_id:
         raise ValueError("production network is invalid")
+    if output_schema not in {"agent_v1", "scientific_result_v1.1"}:
+        raise ValueError("unsupported production output schema")
+    if output_schema == "scientific_result_v1.1":
+        max_output_bytes = 1_261_000_000
     job_id = lease.get("job_id")
     paper_id = lease.get("paper_id")
     lease_token = lease.get("lease_token")
@@ -68,7 +73,8 @@ def run_production_paper(
         or not isinstance(pdf_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", pdf_sha256)
         or not isinstance(source_url, str) or not source_url
         or not isinstance(paper, dict) or paper.get("paper_id") != paper_id
-        or isinstance(attempt, bool) or attempt not in {1, 2}
+        or isinstance(attempt, bool) or attempt not in (
+            {1, 2, 3} if output_schema == "scientific_result_v1.1" else {1, 2})
         or lease.get("receipt_sha256") != active.receipt_sha256
         or lease.get("package_sha256") != active.package_sha256):
         raise ValueError("production lease differs from the active release or PDF")
@@ -180,7 +186,7 @@ def run_production_paper(
         if is_current_release is not None and not is_current_release():
             raise ValueError("production release changed before paper execution")
         contract = build_worker_contract(
-            job, allowed_models=allowed_models,
+            job, allowed_models=allowed_models, output_schema=output_schema,
             max_output_tokens=max_inference_output_tokens,
             paper_token_limit=token_limit, dollar_limit_usd=dollar_limit,
             remaining_tokens=attempt_tokens, remaining_dollar_limit_usd=attempt_dollars,
@@ -258,12 +264,17 @@ def run_production_paper(
                 raise ValueError("completed production run has no artifact")
             if len(json.dumps(artifact, separators=(",", ":"), allow_nan=False).encode()) > max_output_bytes:
                 raise ValueError("production artifact exceeds the output limit")
-            checked = Artifact.model_validate(artifact)
-            issues = validate_agent_artifact(checked)
-            if checked.paper.paper_id != paper_id or issues:
-                raise ValueError("production artifact paper ID or agent_v1 schema is invalid")
+            if output_schema == "scientific_result_v1.1":
+                from .production_scientific import check_delivery
+                check_delivery(artifact, paper_id)
+            else:
+                checked = Artifact.model_validate(artifact)
+                issues = validate_agent_artifact(checked)
+                if checked.paper.paper_id != paper_id or issues:
+                    raise ValueError("production artifact paper ID or agent_v1 schema is invalid")
         except (TypeError, ValueError) as exc:
-            status, artifact, detail = "invalid_output", None, str(exc)
+            status, artifact, detail = "invalid_output", (
+                artifact if output_schema == "scientific_result_v1.1" else None), str(exc)
     safe_log = output.log_bytes.replace(key.value.encode(), b"[REDACTED_PAPER_KEY]") if key.value else output.log_bytes
     if status == "invalid_output":
         safe_log += f"\n[trusted-validate] {detail}\n".encode()
@@ -290,7 +301,7 @@ def run_production_paper(
     )
     if checkpoints is not None:
         if completion is True or (isinstance(completion, dict) and completion.get("completed") is True):
-            for saved_attempt in (1, 2):
+            for saved_attempt in getattr(checkpoints, "attempt_numbers", (1, 2)):
                 checkpoints.remove(job_id, saved_attempt)
         else:
             raise RuntimeError("production completion was not durably acknowledged")

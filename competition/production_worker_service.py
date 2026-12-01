@@ -83,6 +83,7 @@ class ProductionWorkerCoordinator:
     competition_parallel_jobs: int = 4
     competition_check_seconds: float = 10
     checkpoints: Any = field(default=None, repr=False)
+    output_schema: str = "agent_v1"
 
     def _validate(self) -> None:
         try:
@@ -144,6 +145,7 @@ class ProductionWorkerCoordinator:
                 key_lifetime_seconds=min(policy["lease_seconds"], 3600),
                 max_inference_output_tokens=policy["max_inference_output_tokens"],
                 checkpoints=self.checkpoints,
+                output_schema=self.output_schema,
             )
         except Exception as exc:
             # A paper-level control/cleanup error is durable work to recover,

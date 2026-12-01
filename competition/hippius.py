@@ -29,9 +29,11 @@ class HippiusPrivateStorage:
     package_bucket: str
     log_bucket: str
     max_log_bytes: int = 20_000_000
+    max_log_attempts: int = 2
 
     def __post_init__(self) -> None:
-        if not self.package_bucket or not self.log_bucket or self.max_log_bytes < 1:
+        if (not self.package_bucket or not self.log_bucket or self.max_log_bytes < 1
+            or type(self.max_log_attempts) is not int or self.max_log_attempts not in {2, 3}):
             raise ValueError("private Hippius buckets and log limit are required")
 
     def package_for_submission(self, upload: Mapping[str, Any]) -> bytes:
@@ -40,7 +42,7 @@ class HippiusPrivateStorage:
     def put(self, key: str, content: bytes) -> None:
         if (not re.fullmatch(r"logs/(mainnet|testnet)/[A-Za-z0-9_-]{1,120}/"
                              r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}/[0-9a-f]{64}/"
-                             r"[0-9a-f]{64}-attempt-[12]\.txt", key)
+                             rf"[0-9a-f]{{64}}-attempt-[1-{self.max_log_attempts}]\.txt", key)
             or not isinstance(content, bytes) or len(content) > self.max_log_bytes):
             raise ValueError("private worker log path or size is invalid")
         self.s3_client.put_object(
