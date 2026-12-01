@@ -209,8 +209,8 @@ def main():
         if 'cpu_per_job_millis' in config:
             for probe in probes:
                 quota,period=probe['cpu_quota'].split()
-                assert quota!='max' and int(quota)*1000//int(period)==config['cpu_per_job_millis']
-                assert int(probe['docling_threads'])==max(1,config['cpu_per_job_millis']//1000)
+                assert quota!='max' and int(quota)*1000//int(period)==config.get('cpu_quota_per_job_millis',config['cpu_per_job_millis'])
+                assert int(probe['docling_threads'])==config.get('default_cpu_threads',max(1,config.get('cpu_quota_per_job_millis',config['cpu_per_job_millis'])//1000))
         assert len({p["uid"] for p in probes}) == count
         assert max(p["start"] for p in probes) < min(p["end"] for p in probes), (
             "package execution must overlap"
@@ -277,6 +277,8 @@ def main():
                     "concurrent_papers": count,
                     "cpu_quota_enforced": "cpu_per_job_millis" in config,
                     "cpu_per_job_millis": config.get("cpu_per_job_millis"),
+                    "cpu_quota_per_job_millis": config.get("cpu_quota_per_job_millis",config.get("cpu_per_job_millis")),
+                    "cpu_slice": config.get("cpu_slice"),
                     "separate_uids": True,
                     "cross_key_reads_denied": True,
                     "job_cleanup": True,

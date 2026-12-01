@@ -74,15 +74,23 @@ For development rehearsals, use `https://claims-uploads-dev.vercel.app` with the
 
 ### CPU-aware worker admission
 
-Workers can enforce an explicit per-package CPU budget alongside the existing
-memory limit. When enabled, a package's setup and execution processes share one
-cgroup CPU quota, including child processes. The worker admits only as many jobs
-as its CPU budget, RAM reservations and configured maximum allow. CPU-aware
-admission does not reserve pinned physical cores. Library thread defaults are
-provided for Docling, OpenMP, MKL, OpenBLAS and OpenCV; changing these in a package
-does not increase its enforced CPU quota. The effective CPU budget is recorded
-in package logs. Capacity can be lower than the configured maximum of 40 jobs
-on a 16-vCPU worker. The initial enabled policy uses one vCPU per package and reserves one vCPU for
-the host: up to 15 simultaneous jobs on a 16-vCPU worker and three on a 4-vCPU
-worker, subject to available memory. This quota also applies when the worker is
-otherwise idle; it is a maximum CPU rate, not an exclusive-core guarantee.
+The enabled worker limits are **up to 15 concurrent jobs on the 16-vCPU worker**
+and **3 on the 4-vCPU worker**, subject to available memory and shared worker
+capacity. Each package retains its **4 GiB memory limit** and a **one-vCPU maximum
+CPU rate**, covering setup, execution and child processes. These are shared CPU
+limits, not dedicated cores or a promise of one full CPU while other jobs run.
+
+All package jobs together are capped at 15 CPU equivalents on the larger worker
+and three on the smaller worker, leaving one CPU equivalent of host headroom.
+Admission reserves one CPU equivalent per package. Docling, OpenMP, MKL, OpenBLAS and
+OpenCV thread defaults are one; packages can override these defaults, but cannot
+increase their enforced CPU ceiling. Admission shares and CPU ceilings appear in
+package logs.
+
+Higher concurrency improved throughput in an initial single-package benchmark.
+A later completed comparison using a package with historical timeouts found
+zero timeouts at 15/3, versus four at 40 jobs on the larger worker and one at
+10 jobs on the smaller worker. On the larger worker, 15 jobs produced 34 valid
+outputs out of 40, versus 28 at higher concurrency. We use 15/3 to favor
+reliability, accepting slower batch completion. These observations are specific
+to the measured workloads and do not establish scientific extraction accuracy.

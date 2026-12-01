@@ -54,7 +54,7 @@ def thread_environment(config):
     value=config.get('default_cpu_threads')
     if value is None and 'cpu_per_job_millis' in config:
         validate_cpu_config(config)
-        value=max(1,config['cpu_per_job_millis']//1000)
+        value=max(1,config.get('cpu_quota_per_job_millis',config['cpu_per_job_millis'])//1000)
     if value is None:return []
     if type(value)is not int or not 1<=value<=128:
         raise ValueError('Worker thread defaults must fit the 128-task sandbox')
@@ -354,7 +354,9 @@ def _run_once_locked(stream: BinaryIO, config: dict[str, Any], *, slot: int | No
         log_path = results / "worker.log"
         log = _limited_read(log_path, MAX_LOG_BYTES, miner_uid) if log_path.exists() or log_path.is_symlink() else b""
         if 'cpu_per_job_millis' in config:
-            log=('[worker CPU budget] '+str(config['cpu_per_job_millis'])+' milli-CPUs; host reserve '
+            log=('[worker CPU budget] admission '+str(config['cpu_per_job_millis'])
+                 +' milli-CPUs; hard ceiling '+str(config.get('cpu_quota_per_job_millis',config['cpu_per_job_millis']))
+                 +' milli-CPUs; host reserve '
                  +str(config['host_reserved_cpu_millis'])+' milli-CPUs\n').encode()+log
         if thread_environment(config):
             log=('[worker thread defaults] '+' '.join(thread_environment(config))+'\n').encode()+log
@@ -489,7 +491,8 @@ def worker_capacity(config: dict, lock_dir: Path = LOCK_DIR) -> dict:
     with _allocation_lock(lock_dir):
         count, _, _, admissions, capacity_cpu = _slot_state(config, lock_dir)
     return {**({'cpu_capacity_millis':capacity_cpu, 'cpu_per_job_millis':config['cpu_per_job_millis'],
-                'host_reserved_cpu_millis':config['host_reserved_cpu_millis']} if capacity_cpu is not None else {}),
+                'host_reserved_cpu_millis':config['host_reserved_cpu_millis'],
+                **{k:config[k] for k in ('cpu_quota_per_job_millis','cpu_slice') if k in config}} if capacity_cpu is not None else {}),
             'schema_version': 'claims_worker_capacity_v1', 'slots': count,
             'available_slots': admissions,
             'memory_per_job_bytes': config['memory_per_job_bytes'],

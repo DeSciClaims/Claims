@@ -67,6 +67,11 @@ def case_schema(response_type, data, source_aliases=()):
         props['matches'] = dict(type='object', properties={key: dict(type='array', items={
             '$ref': '#/$defs/JsonRef'}, **({} if pointers else {'maxItems': 0})) for key in required},
             required=required, additionalProperties=False)
+        # This internal list-item shape is no longer referenced by the keyed
+        # provider contract. Showing it alongside direct reference arrays gives
+        # the model two incompatible ways to represent the same correspondence.
+        definitions.pop('RequirementMatch', None)
+        definitions.pop('CsvRef', None)  # Matching currently permits original JSON references only.
         if pointers:
             definitions['JsonRef']['properties']['pointer']['enum'] = sorted(pointers)
     else:
@@ -100,7 +105,10 @@ def case_schema(response_type, data, source_aliases=()):
             definitions['Counterexample']['properties']['missing_requirement_id']={'type':'null'}
         for child in checks.values():
             child['properties']['evidence_anchor_ids']['items']['enum'] = anchors
-        if 'protocol_id' in packet:
+        # Real AssertionPacket transports carry protocol identity in binding,
+        # not a top-level protocol_id. The old guard skipped their witness
+        # whitelist and family/CSV constraints during provider generation.
+        if 'assertion_encoding' in packet or 'protocol_id' in packet:
             from .transport import audit_packet
             case = audit_packet(packet)
             nodes = [o.model_dump(mode='json') for o in [*case.objects, *case.relations, *case.context_headers]]

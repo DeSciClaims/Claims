@@ -175,3 +175,12 @@ with one provider attempt per request. Completed case receipts are reusable.
 Miner execution limits remain $0.10, 2M tokens, one hour and 4GB per paper.
 The planning budget is $1,200. Model identities and the round's burn window
 remain unchanged. Rule amendments preserve intake, original history and baseline.
+
+
+### Generation-time reference scope
+
+Generation recognizes real `assertion_encoding` packets. Previously a check
+for top-level `protocol_id` skipped generation-time reference whitelists, CSV
+bounds and family-witness constraints because packet protocol identity is stored
+in `binding`. Independent scientific verification still enforced scope. The
+correction exposes those existing constraints before generation.

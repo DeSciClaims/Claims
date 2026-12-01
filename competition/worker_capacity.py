@@ -43,18 +43,30 @@ def memory_slots(config: Mapping, total: int, available: int) -> tuple[int, int]
     return slots, admissions
 
 
-CPU_FIELDS = {'cpu_per_job_millis', 'host_reserved_cpu_millis'}
+CPU_BUDGET_FIELDS = {'cpu_per_job_millis', 'host_reserved_cpu_millis'}
+CPU_SHARING_FIELDS = {'cpu_quota_per_job_millis', 'cpu_slice'}
+CPU_FIELDS = CPU_BUDGET_FIELDS | CPU_SHARING_FIELDS
 
 
 def validate_cpu_config(config: Mapping) -> None:
     present = CPU_FIELDS & set(config)
     if not present:
         return
-    if present != CPU_FIELDS:
+    if not CPU_BUDGET_FIELDS <= present:
         raise ValueError('worker CPU admission requires both CPU budget fields')
     for name, lower in (('cpu_per_job_millis', 100), ('host_reserved_cpu_millis', 0)):
         if type(config[name]) is not int or not lower <= config[name] <= 1_024_000:
             raise ValueError('worker CPU admission configuration is invalid')
+
+    sharing = present & CPU_SHARING_FIELDS
+    if sharing:
+        if sharing != CPU_SHARING_FIELDS:
+            raise ValueError('worker CPU sharing requires a hard quota and aggregate slice')
+        quota = config['cpu_quota_per_job_millis']
+        if type(quota) is not int or not config['cpu_per_job_millis'] <= quota <= 1_024_000:
+            raise ValueError('worker CPU sharing quota is invalid')
+        if config['cpu_slice'] != 'claims-worker-packages.slice':
+            raise ValueError('worker CPU sharing slice is invalid')
 
 
 def cgroup_cpu_millis(cgroup_file=Path('/proc/self/cgroup'), mountinfo=Path('/proc/self/mountinfo')):
@@ -141,4 +153,6 @@ def cpu_properties(config: Mapping) -> list[str]:
     if 'cpu_per_job_millis' not in config:
         return []
     from decimal import Decimal
-    return ['--property=CPUQuota=' + str(Decimal(config['cpu_per_job_millis']) / 10) + '%']
+    quota = config.get('cpu_quota_per_job_millis', config['cpu_per_job_millis'])
+    return (["--slice=" + config['cpu_slice']] if 'cpu_slice' in config else []) + [
+        '--property=CPUQuota=' + str(Decimal(quota) / 10) + '%']

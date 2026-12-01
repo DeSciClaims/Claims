@@ -12,6 +12,34 @@ from .packages import Package
 from .judging import validate_judgment
 
 
+
+def validate_search_manifests(store,match,available,*,experimental_hold=False):
+    """Replay full searches, or positive-only experimental shortlist evidence.
+
+    A shortlist cannot establish absence. Exact original matches are independently
+    checked against the source; the diagnostic receipt must still remain HOLD.
+    """
+    import json
+    coverage=match.coverage
+    captured=json.loads(store.read(coverage.available_component_ids))
+    inspected=json.loads(store.read(coverage.inspected_component_ids))
+    if captured!=available or coverage.available_components!=len(available):
+        raise ValueError('Original available search manifest changed')
+    if len(inspected)!=len(set(inspected)) or not set(inspected)<=set(available) or coverage.inspected_components!=len(inspected):
+        raise ValueError('Inspected search manifest changed')
+    if coverage.exhaustive_fallback_completed:
+        if inspected!=available:raise ValueError('Certified absence lacks complete immutable search manifests')
+        return
+    positive=(experimental_hold and match.state in {'MATCHED','AMBIGUOUS'} and bool(match.matches)
+              and all(item.output_refs for item in match.matches))
+    if not positive:raise ValueError('Scientific lookup coverage is incomplete')
+    for item in match.matches:
+        for ref in item.output_refs:
+            if ref.kind!='json' or ref.output_alias!=match.output_alias or not any(
+                ref.pointer==root or ref.pointer.startswith(root+'/') for root in inspected):
+                raise ValueError('Positive shortlist witness was not in the immutable inspected scope')
+
+
 def replay(store,ref,*,error_registry=None):
     receipt=store.load(ref,SampledSilverReceipt)
     packet=store.load(receipt.source_packet,SourcePacket)
@@ -124,9 +152,7 @@ def replay(store,ref,*,error_registry=None):
                 if case.match.task_id!=case.task_id or case.match.output_alias!=case.output_alias:raise ValueError('Correspondence task/alias binding changed')
                 coverage=case.match.coverage
                 if coverage.index_sha256!=index.sha256:raise ValueError('Correspondence index changed')
-                if __import__('json').loads(store.read(coverage.available_component_ids))!=available or __import__('json').loads(store.read(coverage.inspected_component_ids))!=available:
-                    raise ValueError('Certified absence lacks complete immutable search manifests')
-                if not coverage.exhaustive_fallback_completed or coverage.available_components!=len(available) or coverage.inspected_components!=len(available):raise ValueError('Scientific lookup coverage is incomplete')
+                validate_search_manifests(store,case.match,available,experimental_hold=experimental_hold)
                 if len({o.object_id for o in case.objects})!=len(case.objects):raise ValueError('Physical assertion duplicated in a packet')
                 for obj in case.objects:
                     if obj!=original_objects.get(obj.object_id):raise ValueError('Original properties, presence or scoped context were omitted or rewritten')
