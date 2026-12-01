@@ -69,7 +69,7 @@ def test_optional_cpu_config_is_paired_typed_and_backward_compatible(tmp_path):
                    {'host_reserved_cpu_millis':-1},{'cpu_per_job_millis':'1000'}):
         path.write_text(json.dumps({**base,**change}))
         with pytest.raises(ValueError,match='CPU admission'):load_config(path,require_root_owned=False)
-    for missing in capacity.CPU_FIELDS:
+    for missing in capacity.CPU_BUDGET_FIELDS:
         body={k:v for k,v in base.items()if k!=missing};path.write_text(json.dumps(body))
         with pytest.raises(ValueError,match='both CPU'):load_config(path,require_root_owned=False)
 
@@ -163,3 +163,44 @@ def test_released_cpu_metadata_is_not_reused_for_a_legacy_job(tmp_path,monkeypat
     with held_slot(directory,slot,dict(package='a'*64,staging_bytes=0)):
         with pytest.raises(RuntimeError,match='no CPU/memory'):
             with execution_slot(CONFIG,'a'*64,**args):pass
+
+
+@pytest.mark.parametrize(('cpu','share','ceiling','memory'), [(16000,375,40,214),(4000,300,10,54)])
+def test_cpu_sharing_admits_benchmarked_concurrency_without_reducing_hard_quota(tmp_path,monkeypatch,cpu,share,ceiling,memory):
+    from contextlib import ExitStack
+    config={**CONFIG,'cpu_per_job_millis':share,'cpu_quota_per_job_millis':1000,
+            'cpu_slice':'claims-worker-packages.slice','max_parallel_jobs':ceiling}
+    monkeypatch.setattr('competition.worker_control.memory_info',lambda:(memory*capacity.GIB,(memory-2)*capacity.GIB))
+    monkeypatch.setattr('competition.worker_control.cpu_info',lambda:cpu)
+    monkeypatch.setattr('competition.worker_control.JOBS_DIR',tmp_path/'jobs')
+    assert capacity.admission_slots(config,memory*capacity.GIB,(memory-2)*capacity.GIB,cpu_millis=cpu)==(ceiling,ceiling)
+    assert capacity.cpu_properties(config)==['--slice=claims-worker-packages.slice','--property=CPUQuota=100%']
+    assert all(v.endswith('=1') for v in thread_environment(config))
+    args=dict(lock_dir=tmp_path/'slots',require_root_owned=False)
+    with ExitStack() as stack:
+        for _ in range(ceiling):stack.enter_context(execution_slot(config,'a'*64,**args))
+        with pytest.raises(RuntimeError,match='no CPU/memory'):
+            with execution_slot(config,'a'*64,**args):pass
+    with execution_slot(config,'a'*64,**args):pass
+    # Memory pressure and CPU capacity reduction continue to reduce admission.
+    assert capacity.admission_slots(config,memory*capacity.GIB,12*capacity.GIB,cpu_millis=cpu)[1]==1
+    assert capacity.admission_slots(config,memory*capacity.GIB,(memory-2)*capacity.GIB,cpu_millis=2000)[0]<ceiling
+
+
+@pytest.mark.parametrize('change',[
+ {'cpu_quota_per_job_millis':1000}, {'cpu_slice':'claims-worker-packages.slice'},
+ {'cpu_quota_per_job_millis':True,'cpu_slice':'claims-worker-packages.slice'},
+ {'cpu_quota_per_job_millis':200,'cpu_slice':'claims-worker-packages.slice'},
+ {'cpu_quota_per_job_millis':1000,'cpu_slice':'system.slice'},
+])
+def test_cpu_sharing_rejects_partial_or_unsafe_settings(change):
+    with pytest.raises(ValueError,match='CPU sharing'):
+        capacity.validate_cpu_config({**CONFIG,'cpu_per_job_millis':375,**change})
+
+
+def test_cpu_sharing_root_config_round_trip(tmp_path):
+    config={**CONFIG,'cpu_per_job_millis':375,'cpu_quota_per_job_millis':1000,
+            'cpu_slice':'claims-worker-packages.slice','inference_base_url':'https://gateway.example/v1',
+            'gateway_ip':'192.0.2.1','gateway_port':443}
+    path=tmp_path/'control.json';path.write_text(json.dumps(config))
+    assert load_config(path,require_root_owned=False)==config
