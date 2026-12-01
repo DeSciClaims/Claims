@@ -166,7 +166,7 @@ def test_released_cpu_metadata_is_not_reused_for_a_legacy_job(tmp_path,monkeypat
 
 
 @pytest.mark.parametrize(('cpu','share','ceiling','memory'), [(16000,375,40,214),(4000,300,10,54)])
-def test_cpu_sharing_admits_benchmarked_concurrency_without_reducing_hard_quota(tmp_path,monkeypatch,cpu,share,ceiling,memory):
+def test_optional_cpu_sharing_admits_high_concurrency_without_reducing_hard_quota(tmp_path,monkeypatch,cpu,share,ceiling,memory):
     from contextlib import ExitStack
     config={**CONFIG,'cpu_per_job_millis':share,'cpu_quota_per_job_millis':1000,
             'cpu_slice':'claims-worker-packages.slice','max_parallel_jobs':ceiling}

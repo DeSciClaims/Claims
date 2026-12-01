@@ -74,22 +74,23 @@ For development rehearsals, use `https://claims-uploads-dev.vercel.app` with the
 
 ### CPU-aware worker admission
 
-The enabled worker limits are **up to 40 concurrent jobs on the 16-vCPU worker**
-and **10 on the 4-vCPU worker**, subject to available memory and shared worker
+The enabled worker limits are **up to 15 concurrent jobs on the 16-vCPU worker**
+and **3 on the 4-vCPU worker**, subject to available memory and shared worker
 capacity. Each package retains its **4 GiB memory limit** and a **one-vCPU maximum
 CPU rate**, covering setup, execution and child processes. These are shared CPU
 limits, not dedicated cores or a promise of one full CPU while other jobs run.
 
 All package jobs together are capped at 15 CPU equivalents on the larger worker
 and three on the smaller worker, leaving one CPU equivalent of host headroom.
-Admission shares are separate from the per-package CPU ceiling: jobs can overlap
-CPU processing with waits for LLM responses. Docling, OpenMP, MKL, OpenBLAS and
+Admission reserves one CPU equivalent per package. Docling, OpenMP, MKL, OpenBLAS and
 OpenCV thread defaults are one; packages can override these defaults, but cannot
 increase their enforced CPU ceiling. Admission shares and CPU ceilings appear in
 package logs.
 
-A controlled benchmark of one frozen miner package completed all 120 executions
-with schema-valid outputs and no failures or timeouts. Compared with 15/3
-concurrency, 40/10 increased completed outputs per hour by 61% and 21% respectively.
-Individual jobs took longer at higher concurrency. This benchmark measured
-throughput and schema validity, not scientific accuracy or every miner's workload.
+Higher concurrency improved throughput in an initial single-package benchmark.
+A later completed comparison using a package with historical timeouts found
+zero timeouts at 15/3, versus four at 40 jobs on the larger worker and one at
+10 jobs on the smaller worker. On the larger worker, 15 jobs produced 34 valid
+outputs out of 40, versus 28 at higher concurrency. We use 15/3 to favor
+reliability, accepting slower batch completion. These observations are specific
+to the measured workloads and do not establish scientific extraction accuracy.
