@@ -248,12 +248,15 @@ class Operations:
             evidence=data['authoritative_evidence']
             if 'anchors' in evidence and 'evidence_encoding' not in evidence:
                 data={**data,'authoritative_evidence':judge_evidence(evidence)}
+        operation_prompt = operation
+        if operation == 'budgeted_structured_batch' and data.get('budgeted_wire_format') == 'case_keyed_typed_json_v2':
+            operation_prompt = 'budgeted_structured_batch_keyed'
         prompt = (
             (ROOT / "criteria.txt").read_text()
             + "\n"
             + (ROOT / "system.txt").read_text()
             + "\n"
-            + (ROOT / (operation + ".txt")).read_text()
+            + (ROOT / (operation_prompt + ".txt")).read_text()
             + "\n"
             + SCOPE_OVERRIDE
         )
@@ -284,6 +287,8 @@ class Operations:
                        'Follow the complete canonical response contract, including exact enum values and required fields.')
         from .response_schema import response_schema, compact_schema
         schema = compact_schema(response_schema(response_type,data))
+        if operation=='budgeted_structured_batch' and schema.get('x-claims-case-map') and (getattr(self,'budgeted_profile',None) or {}).get('generation_pointer_contract'):
+            schema['x-claims-compact-pointer-generation']=True
         route = self.routes[role]
         request = {
             "role": role,

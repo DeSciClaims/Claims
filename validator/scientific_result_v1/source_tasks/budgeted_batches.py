@@ -106,6 +106,18 @@ def portable_response_schema(schema, data):
 SUPPORTED = {'source_match', 'primary_verify', 'secondary', 'arbitrate'}
 
 
+def case_instructions(operation, wire_format):
+    """Select matching instructions for the actual provider response contract.
+
+    Legacy list contracts retain their existing prompt. The keyed contract has
+    its own format description so internal wrappers never override the schema.
+    """
+    from .operations import ROOT
+    from .case_contracts import WIRE_FORMAT
+    name = 'source_match_keyed' if operation == 'source_match' and wire_format == WIRE_FORMAT else operation
+    return (ROOT / (name + '.txt')).read_text()
+
+
 def witness_aliases(payload, key):
     """Resolve only exact source entries explicitly supplied to this case."""
     cases=[c for c in payload['cases'] if c['case_id']==key]
@@ -315,7 +327,7 @@ class Coordinator:
         first = items[0]; ops = first['ops'].scoped(); role = first['role']; operation = first['operation']
         response_type = structured_response(first['response_type'])
         data = pooled(items)
-        instructions = (ROOT / (operation + '.txt')).read_text()
+        instructions = case_instructions(operation, ops.budgeted_profile['wire_format'])
         if operation == 'secondary': instructions += '\n' + (ROOT / 'primary_verify.txt').read_text()
         data.update(original_operation=operation, case_instructions=instructions,
             budgeted_response_format=ops.budgeted_profile['provider_response_formats'][role],

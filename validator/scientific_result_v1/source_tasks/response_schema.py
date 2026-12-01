@@ -19,8 +19,23 @@ def supplied_property_pointers(nodes):
     pointers=set()
     for node in nodes:
         for prop in node.get('properties',[]):
-            if prop.get('present') and prop.get('original_ref'):
-                pointers.update(literal_property_pointers(prop['original_ref']['pointer'],prop['value_json']))
+            if isinstance(prop,dict):
+                if prop.get('present') and prop.get('original_ref'):
+                    pointers.update(literal_property_pointers(prop['original_ref']['pointer'],prop['value_json']))
+                continue
+            # Shortlist descriptors transport exact original properties as
+            # [name,present,value_json]; context headers use [name,value_json].
+            # Restore only their existing source pointer, never inferred fields.
+            if not isinstance(prop,list) or len(prop) not in {2,3} or not isinstance(prop[0],str):
+                raise ValueError('Invalid compact original-property descriptor')
+            if len(prop)==3:
+                if not isinstance(prop[1],bool):raise ValueError('Invalid compact property presence')
+                if not prop[1]:continue
+            root=node.get('original_pointer')
+            if not isinstance(root,str) or not isinstance(prop[-1],str):
+                raise ValueError('Compact original property lacks its source pointer or JSON literal')
+            pointer=root+'/'+prop[0].replace('~','~0').replace('/','~1')
+            pointers.update(literal_property_pointers(pointer,prop[-1]))
     return pointers
 
 

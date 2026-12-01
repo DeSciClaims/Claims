@@ -29,13 +29,16 @@ V10_PROFILE = {**V9_PROFILE, 'kind':'claims_budgeted_validation_diagnostic_v10',
            'provider_response_formats':{'PRIMARY':'json_schema','SECONDARY':'json_schema','ARBITER':'json_schema'},
            'reference_union_encoding':'disjoint_kind_anyof_v1'}
 
-PROFILE = {**V10_PROFILE, 'kind':'claims_budgeted_validation_diagnostic_v11',
+V11_PROFILE = {**V10_PROFILE, 'kind':'claims_budgeted_validation_diagnostic_v11',
            'provider_response_formats':dict(V9_PROFILE['provider_response_formats']),
            'family_witness_contract':'two_distinct_result_roots_v10_v1'}
 
+PROFILE = {**V11_PROFILE, 'kind':'claims_budgeted_validation_diagnostic_v12',
+           'judging_batch_size':1,'generation_pointer_contract':'original_properties_locally_verified_v1'}
+
 
 def profile(value):
-    if value not in (PROFILE, V10_PROFILE, V9_PROFILE, LEGACY_PROFILE):
+    if value not in (PROFILE, V11_PROFILE, V10_PROFILE, V9_PROFILE, LEGACY_PROFILE):
         raise ValueError('Unknown budgeted validation diagnostic profile')
     return dict(value)
 

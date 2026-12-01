@@ -7,6 +7,32 @@ from ..runtime import DspyRuntime
 from ..runtime_support import JSONStageAdapter
 
 
+def generation_contract(schema):
+    """Shorten model-facing pointer syntax; keep the canonical whitelist intact.
+
+    Every case is checked against its full original schema in validate_case before
+    decoding or scientific assessment. No missing alias, pointer or verdict is
+    filled. Only redundant enumerations of JSON paths already present in the
+    supplied original data are removed from generation instructions.
+    """
+    if not schema.get('x-claims-compact-pointer-generation'):return schema
+    if not schema.get('x-claims-case-map'):raise ValueError('Per-case validation required')
+    from copy import deepcopy
+    result=deepcopy(schema);result.pop('x-claims-compact-pointer-generation',None)
+    def visit(node):
+        if isinstance(node,dict):
+            pointer=node.get('properties',{}).get('pointer')
+            if isinstance(pointer,dict) and len(pointer.get('enum',[]))>64:
+                pointer.pop('enum')
+                pointer.update(type='string',pattern=r'^/(?:[^~/]|~[01])*(?:/(?:[^~/]|~[01])*)*$',
+                    description='Select an exact original data path permitted by this case. The full local whitelist rejects absent properties and any root the case does not permit.')
+            for child in node.values():visit(child)
+        elif isinstance(node,list):
+            for child in node:visit(child)
+    visit(result)
+    return result
+
+
 class StrictAdapter(JSONStageAdapter):
     def __init__(self, schema):
         super().__init__()
@@ -28,7 +54,7 @@ class StrictAdapter(JSONStageAdapter):
 
     def response_format(self):
         return {'type': 'json_schema', 'json_schema': {
-            'name': 'claims_source_task', 'strict': True, 'schema': self.schema}}
+            'name': 'claims_source_task', 'strict': True, 'schema': generation_contract(self.schema)}}
 
     def parse(self, signature, completion):
         # Providers must return the contracted object, without Markdown or prose.
@@ -89,7 +115,7 @@ class BudgetedObjectAdapter(StrictAdapter):
 
     def format(self,signature,demos,inputs):
         messages=super().format(signature,demos,inputs)
-        contract={k:v for k,v in self.schema.items() if k!='x-claims-budgeted-json-object'}
+        contract={k:v for k,v in generation_contract(self.schema).items() if k!='x-claims-budgeted-json-object'}
         text=json.dumps(dict(canonical_response_contract=contract,
             request=json.loads(messages[1]['content'])),ensure_ascii=False,separators=(',',':'))
         messages[1]['content']=text

@@ -146,7 +146,7 @@ def test_judges_and_miners_have_separate_batches_and_secondary_is_blind(tmp_path
         return ops.scoped().request(role,'primary_verify' if role=='PRIMARY' else 'secondary',data,JudgeResponse)
     jobs=[(role,alias,i) for role in ['PRIMARY','SECONDARY'] for alias in ['a','b'] for i in range(2)]
     with ThreadPoolExecutor(max_workers=8) as pool:results=list(pool.map(call,jobs))
-    assert len(results)==8 and len(calls)==4 and all(n==2 for _,_,n in calls)
+    assert len(results)==8 and len(calls)==8 and all(n==1 for _,_,n in calls)
 
 
 def test_shortlist_never_certifies_absence(generated,tmp_path,monkeypatch):
