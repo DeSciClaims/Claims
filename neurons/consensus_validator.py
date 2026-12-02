@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -17,6 +18,7 @@ from dotenv import load_dotenv
 
 from .backend_client import ClaimsBackendClient
 from .consensus import CONSENSUS_TASK_TYPE
+from .consensus_source_delivery import POLICY as SOURCE_DELIVERY_POLICY, prepare_source_delivery
 from .protocol import ClaimExtractionSynapse
 from .tasks import PROTOCOL_VERSION, SCHEMA_VERSION, download_pdf
 
@@ -188,7 +190,22 @@ class ClaimsConsensusValidator:
             str(getattr(neuron, "hotkey", "") or ""): neuron
             for neuron in list(getattr(self.metagraph, "neurons", []) or [])
         }
-        assignments = list(round_payload.get("assignments") or [])
+        assignments, delivery = prepare_source_delivery(
+            list(round_payload.get("assignments") or []),
+            os.getenv("CLAIMS_CONSENSUS_HIPPIUS_PDF_ENDPOINT", ""),
+        )
+        if delivery:
+            manifest = json.dumps(delivery, sort_keys=True, separators=(",", ":"))
+            manifest_sha256 = hashlib.sha256(manifest.encode()).hexdigest()
+            self.bt_logging.info(
+                f"Consensus source delivery round={round_id} policy={SOURCE_DELIVERY_POLICY} "
+                f"documents={len(delivery)} manifest_sha256={manifest_sha256}"
+            )
+            for item in delivery:
+                self.bt_logging.info(
+                    f"Consensus source delivery mapping round={round_id} "
+                    f"manifest_sha256={manifest_sha256} mapping={json.dumps(item, sort_keys=True)}"
+                )
         case_count = 0
         if assignments and isinstance(assignments[0].get("payload"), dict):
             case_count = len(assignments[0]["payload"].get("cases") or [])

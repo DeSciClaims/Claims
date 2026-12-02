@@ -81,6 +81,15 @@ Important validator settings:
   assignment.
 - `CLAIMS_CONSENSUS_QUERY_WORKERS=20`: parallel reviewer requests.
 - `CLAIMS_TARGET_UIDS`: optional smoke-test restriction to specific UIDs.
+- `CLAIMS_CONSENSUS_HIPPIUS_PDF_ENDPOINT`: optional public Hippius regional
+  HTTPS origin. Production uses `https://eu-central-1.hippius.com` after the
+  2 December US-endpoint outage. The validator creates delivery copies of public
+  `claims-papers` URLs for both its source preflight and the miner request. Stored
+  assignments, source SHA-256 values, cases, grading and deadlines stay intact.
+  Signed URLs, other buckets and sources without an exact SHA-256 are untouched.
+  A hash-bound transport manifest and each public URL mapping are logged for
+  audit. Existing PDF-hash verification remains mandatory; a mismatch still
+  fails preflight. This setting does not rerun or alter completed rounds.
 - `CLAIMS_CONSENSUS_INTERVAL`: delay between polling cycles.
 - `CLAIMS_CONSENSUS_EXTRACTION_GATE=true`: apply consensus qualification to
   extraction selection.
