@@ -285,11 +285,11 @@ class Coordinator:
             ids=[record.case_id for record in answer.items]
             if len(ids)!=len(set(ids)) or not set(ids)<=expected or ids.count(key)!=1:return saved
             aliases=witness_aliases(payload,key)
+            raw=next(result_json(r) for r in answer.items if r.case_id==key)
             if payload.get('budgeted_wire_format') == 'case_keyed_typed_json_v2':
                 from .case_contracts import validate_case
-                validate_case(next(result_json(r) for r in answer.items if r.case_id==key),response_type,data,payload,key)
-            result=decode_result(next(result_json(r) for r in answer.items if r.case_id==key),response_type,data,
-                source_aliases=aliases)
+                raw=validate_case(raw,response_type,data,payload,key)
+            result=decode_result(raw,response_type,data,source_aliases=aliases)
             if validate:validate(result)
         except Exception:
             return saved
@@ -351,13 +351,13 @@ class Coordinator:
         except Exception as exc:
             error = exc
         for item in items:
-            raw = results.get(item['key']); result = None; failure = error
+            raw = results.get(item['key']); result = None; failure = error; restored = []
             if failure is None:
                 try:
                     if raw is None: raise ValueError('Batch omitted this case; other cases remain usable')
                     if data.get('budgeted_wire_format') == 'case_keyed_typed_json_v2':
                         from .case_contracts import validate_case
-                        validate_case(raw,item['response_type'],item['data'],data,item['key'])
+                        raw=validate_case(raw,item['response_type'],item['data'],data,item['key'],restorations=restored)
                     result=decode_result(raw,item['response_type'],item['data'],
                         source_aliases=witness_aliases(data,item['key']))
                     if item['validate']: item['validate'](result)
@@ -378,7 +378,8 @@ class Coordinator:
                 source_aliases=ops.store.put(witness_aliases(data,item['key'])).model_dump(mode='json'),
                 result=result.model_dump(mode='json') if result else None,
                 error=type(failure).__name__ if failure else None,error_detail=detail.model_dump(mode='json')if detail else None,
-                run_refs=[ref.model_dump(mode='json') for ref in ops.run_refs], run_ids=ops.used)
+                run_refs=[ref.model_dump(mode='json') for ref in ops.run_refs], run_ids=ops.used,
+                **({'echo_restorations':restored} if restored else {}))
             ref = ops.store.put(saved)
             old = ops.store.head('budgeted-case:' + item['key'])
             ops.store.advance('budgeted-case:' + item['key'], old, ref.sha256)

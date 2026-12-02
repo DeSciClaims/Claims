@@ -33,6 +33,22 @@ def generation_contract(schema):
     return result
 
 
+def keyed_envelope(result):
+    """Keep only the keyed 'items' object of a keyed batch/eligibility response.
+
+    Judges sometimes add a stray top-level key next to a valid 'items' object
+    (observed: 'validation_feedback', '_meta', 'state'). Those keys carry no
+    case content and are not read anywhere, but strict envelope checks rejected
+    the entire batch (or, for source eligibility, the whole paper run) for them.
+    Only that envelope is relaxed: a response without an 'items' object is
+    returned unchanged and still fails, and unknown case keys inside 'items'
+    and each case's content remain strictly validated.
+    """
+    if isinstance(result, dict) and isinstance(result.get('items'), dict) and set(result) != {'items'}:
+        return {'items': result['items']}
+    return result
+
+
 class StrictAdapter(JSONStageAdapter):
     def __init__(self, schema):
         super().__init__()
@@ -64,6 +80,8 @@ class StrictAdapter(JSONStageAdapter):
         result = strict_json(completion)
         if not isinstance(result, dict):
             raise ValueError("Expected one strict JSON object")
+        if self.schema.get('x-claims-eligibility-map') or self.schema.get('x-claims-case-map'):
+            result = keyed_envelope(result)
         if self.schema.get('x-claims-eligibility-map'):
             import jsonschema
             jsonschema.validate(result,self.schema)

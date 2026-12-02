@@ -1,0 +1,121 @@
+"""Copy-slips and stray envelope keys must not discard otherwise valid judge answers."""
+import copy
+import json
+from types import SimpleNamespace
+
+import jsonschema
+import pytest
+
+from validator.scientific_result_v1.source_tasks.budgeted_batches import decode_result, pooled
+from validator.scientific_result_v1.source_tasks.case_contracts import (
+    WIRE_FORMAT, batch_identities, case_schema, copy_garble, restore_echoes, validate_case,
+)
+from validator.scientific_result_v1.source_tasks.contracts import MatchResponse
+from validator.scientific_result_v1.source_tasks.runtime import StrictAdapter, keyed_envelope
+from tests.source_tasks.test_matching_wire_alignment import result, table_data
+
+ALIAS = 'output-2b05fb5871213c5b687a2bab4d28f998c1ebd52b14c5ed0349c3b01fc1414812'
+# A judge copying a long alias back can repeat a short hex chunk.
+GARBLED = 'output-2b05fb5871213c5b3c5b687a2bab4d28f998c1ebd52b14c5ed0349c3b01fc1414812'
+OTHER = 'output-41d6b958e1e475fc95c79d988b3fd64b3ec57e15b441b656914c363513bd4bf8'
+
+
+def case(alias=ALIAS, tables=3):
+    data = table_data()
+    data['output_alias'] = alias
+    data['inspection_component_ids'] = sorted(f'/tables/{i}' for i in range(tables))  # lexical: 0,1,10,11,...
+    data['components'] = {f'/tables/{i}': {'declared_table_json': json.dumps({'title': f'T{i}'}),
+        'original_ref': {'kind': 'json', 'output_alias': alias, 'pointer': f'/tables/{i}'}} for i in range(tables)}
+    return data
+
+
+def batch(*datas):
+    payload = pooled([{'key': f'case-{i}', 'data': d} for i, d in enumerate(datas)])
+    payload.update(original_operation='source_match', budgeted_wire_format=WIRE_FORMAT)
+    return payload
+
+
+def test_garbled_alias_is_restored_everywhere_and_decodes():
+    data = case(); payload = batch(data)
+    answer = result(data)
+    answer['output_alias'] = GARBLED
+    answer['matches']['table-identity'][0]['output_alias'] = GARBLED
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(answer, case_schema(MatchResponse, data))
+    restored = []
+    raw = validate_case(json.dumps(answer), MatchResponse, data, payload, 'case-0', restorations=restored)
+    assert sorted(restored) == ['/matches/table-identity/0/output_alias', '/output_alias']
+    decoded = decode_result(raw, MatchResponse, data)
+    assert decoded.output_alias == ALIAS and decoded.matches[0].output_refs[0].output_alias == ALIAS
+
+
+def test_numeric_order_of_inspected_ids_is_restored_to_lexical_order():
+    data = case(tables=12); payload = batch(data)
+    answer = result(data)
+    answer['inspected_component_ids'] = [f'/tables/{i}' for i in range(12)]  # 0..11, numeric order
+    assert answer['inspected_component_ids'] != data['inspection_component_ids']
+    raw = validate_case(json.dumps(answer), MatchResponse, data, payload, 'case-0')
+    assert json.loads(raw)['inspected_component_ids'] == data['inspection_component_ids']
+
+
+@pytest.mark.parametrize('bad', ['other_case_alias', 'unrelated_alias', 'missing_id', 'extra_id'])
+def test_real_identity_or_content_errors_still_fail(bad):
+    data = case(); other = case(alias=OTHER); payload = batch(data, other)
+    answer = result(data)
+    if bad == 'other_case_alias':  # answer attached to another output in the same batch
+        answer['matches']['table-identity'][0]['output_alias'] = OTHER
+    elif bad == 'unrelated_alias':  # not a near-copy: a different identity, never a slip
+        answer['output_alias'] = 'another-output'
+    elif bad == 'missing_id':
+        answer['inspected_component_ids'] = data['inspection_component_ids'][:-1]
+    else:
+        answer['inspected_component_ids'] = data['inspection_component_ids'] + ['/tables/99']
+    with pytest.raises(jsonschema.ValidationError):
+        validate_case(json.dumps(answer), MatchResponse, data, payload, 'case-0')
+
+
+def test_exact_answer_is_returned_unchanged():
+    data = case(); payload = batch(data)
+    raw = json.dumps(result(data))
+    assert validate_case(raw, MatchResponse, data, payload, 'case-0') is raw
+
+
+def test_restoration_never_touches_non_identity_strings():
+    schema = {'type': 'object', 'properties': {'explanation': {'type': 'string', 'const': 'x' * 70},
+                                               'output_alias': {'type': 'string', 'const': ALIAS}}}
+    value, restored = restore_echoes({'explanation': 'x' * 69, 'output_alias': GARBLED}, schema, set())
+    assert value == {'explanation': 'x' * 69, 'output_alias': ALIAS} and restored == ['/output_alias']
+    assert copy_garble(GARBLED, ALIAS) and not copy_garble(OTHER, ALIAS)
+    assert {ALIAS, OTHER} <= batch_identities(batch(case(), case(alias=OTHER)))
+
+
+def case_map_schema():
+    return {'x-claims-case-map': True, 'type': 'object',
+            'properties': {'items': {'type': 'object', 'properties': {'case-0': {'type': 'object'}}}}}
+
+
+@pytest.mark.parametrize('extra', ['validation_feedback', '_meta', 'state'])
+def test_stray_top_level_key_beside_items_no_longer_fails_the_batch(extra):
+    text = json.dumps({'items': {'case-0': {'state': 'MATCHED'}}, extra: 'ignored'})
+    parsed = StrictAdapter(case_map_schema()).parse(SimpleNamespace(), text)
+    assert parsed == {'items': [{'case_id': 'case-0', 'result': {'state': 'MATCHED'}}]}
+
+
+@pytest.mark.parametrize('body', [{}, {'analysis': 'no items'}, {'items': {'case-9': {}}}, {'items': []}])
+def test_missing_items_or_unknown_case_still_fails(body):
+    with pytest.raises(ValueError, match='unknown case or invalid envelope'):
+        StrictAdapter(case_map_schema()).parse(SimpleNamespace(), json.dumps(body))
+    assert keyed_envelope(body) == body
+
+
+def test_source_eligibility_extra_key_no_longer_kills_the_run():
+    item = {'type': 'object', 'properties': {'eligible': {'type': 'boolean'}}, 'required': ['eligible'],
+            'additionalProperties': False}
+    schema = {'x-claims-eligibility-map': True, 'type': 'object', 'additionalProperties': False, 'required': ['items'],
+              'properties': {'items': {'type': 'object', 'properties': {'t1': item}, 'required': ['t1'],
+                                       'additionalProperties': False}}}
+    text = json.dumps({'items': {'t1': {'eligible': True}}, 'validation_feedback': 'echoed'})
+    assert StrictAdapter(schema).parse(SimpleNamespace(), text) == {'items': [{'tile_id': 't1', 'eligible': True}]}
+    bad = json.dumps({'items': {'t1': {'eligible': True, 'note': 'x'}}})
+    with pytest.raises(jsonschema.ValidationError):  # case content stays strict
+        StrictAdapter(schema).parse(SimpleNamespace(), bad)

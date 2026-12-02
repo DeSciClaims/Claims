@@ -205,7 +205,93 @@ def batch_schema(response_type, payload):
     return portable_unions(result)
 
 
-def validate_case(raw, response_type, data, payload, key):
+ECHO_IDENTITY_FIELDS = frozenset({'output_alias', 'task_id', 'packet_id'})
+ECHO_LIST_FIELDS = frozenset({'inspected_component_ids'})
+ECHO_MIN_SIMILARITY = 0.9  # observed garbles repeat a 4-8 character chunk of a 71-character alias
+
+
+def copy_garble(value, expected):
+    """True when value is a near-copy of expected (a slip), not a different identity."""
+    from difflib import SequenceMatcher
+    return SequenceMatcher(None, value, expected, autojunk=False).ratio() >= ECHO_MIN_SIMILARITY
+
+
+def batch_identities(payload):
+    """Every case identity (output alias, task id, packet id) present in one batch."""
+    found = set()
+    for case in payload.get('cases', []):
+        data = case.get('payload', {})
+        packet = data.get('packet') if isinstance(data.get('packet'), dict) else {}
+        task = data.get('task') if isinstance(data.get('task'), dict) else {}
+        for value in (data.get('output_alias'), packet.get('output_alias'), packet.get('packet_id'), task.get('task_id')):
+            if isinstance(value, str): found.add(value)
+    return found
+
+
+def restore_echoes(value, schema, foreign):
+    """Restore identity values the judge was only asked to copy back.
+
+    The case schema pins task_id, packet_id and every output_alias to the exact
+    value the validator already holds, and inspected_component_ids to an exact
+    list. Judges garble these long strings (a repeated hex chunk in a 64-hex
+    alias) or list the same ids in numeric rather than lexical order, which
+    failed otherwise valid cases. A garbled identity is restored only when it is
+    a near-copy of the expected value (copy_garble) and not the identity of any
+    case in the batch, so an answer attached to another output or task still fails. A list is restored only when it holds exactly
+    the expected ids. No scientific content is read or changed.
+    Returns (value, restored JSON paths).
+    """
+    definitions = schema.get('$defs', {})
+    restored = []
+
+    def resolve(node):
+        seen = 0
+        while isinstance(node, dict) and '$ref' in node and seen < 50:
+            node = definitions.get(node['$ref'].rsplit('/', 1)[-1], {}); seen += 1
+        return node
+
+    def branch(node, item):
+        options = [resolve(option) for option in node.get('anyOf', node.get('oneOf', []))]
+        options = [o for o in options if isinstance(o, dict) and isinstance(o.get('properties'), dict)]
+        if isinstance(item, dict):
+            options = [o for o in options if set(item) <= set(o['properties'])
+                       and ('kind' not in o['properties'] or 'const' not in o['properties']['kind']
+                            or o['properties']['kind']['const'] == item.get('kind'))]
+        return options[0] if len(options) == 1 else None
+
+    def walk(item, node, name, path):
+        node = resolve(node)
+        if not isinstance(node, dict): return item
+        if ('anyOf' in node or 'oneOf' in node) and 'properties' not in node:
+            chosen = branch(node, item)
+            return walk(item, chosen, name, path) if chosen is not None else item
+        if 'const' in node:
+            expected = node['const']
+            if (name in ECHO_IDENTITY_FIELDS and isinstance(expected, str) and isinstance(item, str)
+                    and item != expected and item not in foreign and copy_garble(item, expected)):
+                restored.append(path); return expected
+            if (name in ECHO_LIST_FIELDS and isinstance(expected, list) and isinstance(item, list)
+                    and item != expected and len(item) == len(expected)
+                    and sorted(json.dumps(v, sort_keys=True) for v in item)
+                    == sorted(json.dumps(v, sort_keys=True) for v in expected)):
+                restored.append(path); return copy.deepcopy(expected)
+            return item
+        if isinstance(item, dict) and isinstance(node.get('properties'), dict):
+            return {k: walk(v, node['properties'][k], k, path + '/' + k) if k in node['properties'] else v
+                    for k, v in item.items()}
+        if isinstance(item, list) and isinstance(node.get('items'), dict):
+            return [walk(v, node['items'], name, path + '/' + str(i)) for i, v in enumerate(item)]
+        return item
+
+    return walk(value, schema, None, ''), restored
+
+
+def validate_case(raw, response_type, data, payload, key, *, restorations=None):
+    """Validate one case against its full schema; return the (echo-restored) case JSON."""
     import jsonschema
     from .budgeted_batches import witness_aliases
-    jsonschema.validate(json.loads(raw), case_schema(response_type, data, witness_aliases(payload, key)))
+    schema = case_schema(response_type, data, witness_aliases(payload, key))
+    value, restored = restore_echoes(json.loads(raw), schema, batch_identities(payload))
+    jsonschema.validate(value, schema)
+    if restorations is not None: restorations.extend(restored)
+    return json.dumps(value, ensure_ascii=False) if restored else raw
