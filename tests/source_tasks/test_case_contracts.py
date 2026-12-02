@@ -72,11 +72,13 @@ def test_malformed_child_and_missing_case_do_not_discard_or_redispatch_valid_sib
     _,_,ops=optimized(tmp_path,monkeypatch);calls=[]
     class Runtime:
         def generate(self,*,payload,**kwargs):
-            calls.append(True);cases={c['payload']['task']['task_id']:c for c in payload['cases']}
-            good=cases['good'];data=good['payload']
-            return {'items':[wire(good,dict(task_id='good',output_alias='a',state='ABSENT',
-                inspected_component_ids=['/results/0'],matches={'r':[]},explanation='No original match')),
-                {'case_id':cases['malformed']['case_id'],'result':None}]}
+            cases={c['payload']['task']['task_id']:c for c in payload['cases']};calls.append(sorted(cases))
+            items=[]
+            if 'good' in cases:
+                items.append(wire(cases['good'],dict(task_id='good',output_alias='a',state='ABSENT',
+                    inspected_component_ids=['/results/0'],matches={'r':[]},explanation='No original match')))
+            if 'malformed' in cases:items.append({'case_id':cases['malformed']['case_id'],'result':None})
+            return {'items':items}
     ops.runtimes['PRIMARY']=Runtime()
     def call(name):return ops.scoped().request('PRIMARY','source_match',request('a',name),MatchResponse)
     with ThreadPoolExecutor(max_workers=3)as pool:
@@ -86,7 +88,9 @@ def test_malformed_child_and_missing_case_do_not_discard_or_redispatch_valid_sib
         from validator.scientific_result_v1.source_tasks.failure_tolerance import failure
         assert failure(ops,invalid.value,'VERIFICATION').code=='RESPONSE_INVALID'
         with pytest.raises(ValueError,match='omitted'):tasks['missing'].result()
-    assert call('good').state=='ABSENT'and len(calls)==1
+    # The valid sibling is never re-sent; the two rejected cases are re-sent together, once.
+    assert calls==[['good','malformed','missing'],['malformed','missing']]
+    assert call('good').state=='ABSENT'and len(calls)==2
 
 
 def test_real_dspy_transport_decodes_keyed_cases_and_matches_preflight(tmp_path,monkeypatch):

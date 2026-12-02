@@ -62,11 +62,12 @@ def test_multiple_findings_share_one_paid_batch_and_completed_items_resume(tmp_p
     assert len(calls)==1
 
 
-def test_one_invalid_case_does_not_discard_valid_siblings_or_retry(tmp_path,monkeypatch):
+def test_one_invalid_case_keeps_valid_siblings_and_is_resent_alone_once(tmp_path,monkeypatch):
     _,_,ops=optimized(tmp_path,monkeypatch);calls=[]
     class Runtime:
         def generate(self,*,payload,**kwargs):
-            calls.append(1)
+            calls.append([c['payload']['task']['task_id'] for c in payload['cases']])
+            if len(calls)>1:assert all('previous_answer_rejected' in c['payload'] for c in payload['cases'])
             return {'items':[wire(c,dict(task_id=c['payload']['task']['task_id'],
                 output_alias='a',state='ABSENT',inspected_component_ids=['/results/0'],
                 matches=[dict(requirement_id='r',output_refs=[])],explanation='Empty shortlist')) for c in payload['cases']]}
@@ -78,9 +79,50 @@ def test_one_invalid_case_does_not_discard_valid_siblings_or_retry(tmp_path,monk
     with ThreadPoolExecutor(max_workers=2) as pool:
         good,bad=[pool.submit(call,i) for i in ['good','bad']]
         assert good.result().task_id=='good'
-        with pytest.raises(ValueError):bad.result()
+        with pytest.raises(ValueError,match='Wrong retained witness'):bad.result()
+    # Default cap of two answers: only the rejected case is re-sent, once, with its reason.
+    assert sorted(calls[0])==['bad','good'] and calls[1:]==[['bad']]
     with pytest.raises(Hold,match='disabled retries'):call('bad')
-    assert call('good').task_id=='good' and len(calls)==1
+    assert call('good').task_id=='good' and len(calls)==2
+
+
+def test_owner_cap_of_one_answer_disables_case_resend(tmp_path,monkeypatch):
+    _,_,ops=optimized(tmp_path,monkeypatch);calls=[]
+    ops.diagnostic_runtime_controls=dict(kind='claims_local_diagnostic_runtime_controls_v1',
+        shared_max_llm_requests=500,max_provider_attempts=1)
+    class Runtime:
+        def generate(self,*,payload,**kwargs):
+            calls.append(1)
+            return {'items':[wire(c,dict(task_id=c['payload']['task']['task_id'],
+                output_alias='a',state='ABSENT',inspected_component_ids=['/results/0'],
+                matches=[dict(requirement_id='r',output_refs=[])],explanation='Empty shortlist')) for c in payload['cases']]}
+    ops.runtimes['PRIMARY']=Runtime()
+    def validate(response):raise ValueError('Wrong retained witness')
+    with pytest.raises(ValueError):ops.scoped().request('PRIMARY','source_match',request('a','bad'),MatchResponse,validate=validate)
+    assert len(calls)==1
+
+
+def test_resent_case_receipt_accounts_for_every_paid_run_and_links_the_rejection(tmp_path,monkeypatch):
+    store,_,ops=optimized(tmp_path,monkeypatch);answers=iter(['wrong','right'])
+    class Runtime:
+        def generate(self,*,payload,**kwargs):
+            state=next(answers)
+            return {'items':[wire(c,dict(task_id=c['payload']['task']['task_id'],output_alias='a',
+                state='ABSENT',inspected_component_ids=['/results/0'],matches=[dict(requirement_id='r',output_refs=[])],
+                explanation=state)) for c in payload['cases']]}
+    ops.runtimes['PRIMARY']=Runtime()
+    def validate(response):
+        if response.explanation=='wrong':raise ValueError('Explanation contradicts the shortlist')
+    scoped=ops.scoped()
+    assert scoped.request('PRIMARY','source_match',request('a','t'),MatchResponse,validate=validate).explanation=='right'
+    import json
+    from validator.scientific_result_v1.source_tasks.budgeted_batches import case_key
+    head=store.head('budgeted-case:'+case_key(scoped,'PRIMARY','source_match',request('a','t')))
+    final=json.loads(store.get_blob(head))
+    first=json.loads(store.get_blob(final['previous_receipt_sha256']))
+    assert final['attempt']==2 and final['error'] is None and 'Explanation contradicts' in final['retry_feedback']['reason']
+    assert first['retry_scheduled'] and first['error']=='ValueError'
+    assert len(final['run_refs'])==2 and all(r in final['run_refs'] for r in first['run_refs'])
 
 
 def test_failed_provider_batch_is_retained_without_repeat_dispatch(tmp_path,monkeypatch):

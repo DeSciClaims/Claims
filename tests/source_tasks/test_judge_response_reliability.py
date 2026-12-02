@@ -119,3 +119,32 @@ def test_source_eligibility_extra_key_no_longer_kills_the_run():
     bad = json.dumps({'items': {'t1': {'eligible': True, 'note': 'x'}}})
     with pytest.raises(jsonschema.ValidationError):  # case content stays strict
         StrictAdapter(schema).parse(SimpleNamespace(), bad)
+
+
+def test_retry_feedback_names_the_bad_value_without_the_allowed_list():
+    from validator.scientific_result_v1.source_tasks.budgeted_batches import case_feedback
+    allowed = [f'/results/{i}/fields/0' for i in range(500)]
+    schema = {'type': 'object', 'properties': {'refs': {'type': 'array', 'items': {'type': 'string', 'enum': allowed}}}}
+    with pytest.raises(jsonschema.ValidationError) as caught:
+        jsonschema.validate({'refs': ['/results/1743/fields/0/value']}, schema)
+    reason = case_feedback(caught.value)['reason']
+    assert '/results/1743/fields/0/value' in reason and '/refs/0' in reason
+    assert '/results/499/fields/0' not in reason and len(reason) < 400
+    assert case_feedback(ValueError('Batch omitted this case; other cases remain usable'))['reason'].startswith('Batch omitted')
+
+
+def test_failed_resend_keeps_the_original_rejection_and_costs_one_call(tmp_path, monkeypatch):
+    from tests.source_tasks.test_budgeted_validation import optimized, request, wire
+    _, _, ops = optimized(tmp_path, monkeypatch); calls = []
+    class Runtime:
+        def generate(self, *, payload, **kwargs):
+            calls.append(1)
+            if len(calls) > 1: raise TimeoutError('provider down')
+            return {'items': [wire(c, dict(task_id=c['payload']['task']['task_id'], output_alias='a', state='ABSENT',
+                inspected_component_ids=['/results/0'], matches=[dict(requirement_id='r', output_refs=[])],
+                explanation='x')) for c in payload['cases']]}
+    ops.runtimes['PRIMARY'] = Runtime()
+    def validate(response): raise ValueError('Wrong retained witness')
+    with pytest.raises(ValueError, match='Wrong retained witness'):
+        ops.scoped().request('PRIMARY', 'source_match', request('a', 't'), MatchResponse, validate=validate)
+    assert len(calls) == 2  # original batch + exactly one re-send; the re-send is never retried

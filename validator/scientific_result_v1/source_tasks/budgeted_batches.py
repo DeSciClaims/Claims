@@ -201,6 +201,32 @@ def pooled(items):
     return dict(cases=cases, shared_values=values, shared_source_anchors=anchors)
 
 
+def retryable_case(failure):
+    """Content-level rejection of one case's answer (not transport, budget or evaluator holds)."""
+    import jsonschema
+    return isinstance(failure, (ValueError, jsonschema.ValidationError))
+
+
+def case_feedback(failure):
+    """Short, specific rejection reason for a retried case (never the full allowed-value list)."""
+    import json
+    import jsonschema
+    if isinstance(failure, jsonschema.ValidationError):
+        where = '/' + '/'.join(str(part) for part in failure.absolute_path)
+        if failure.validator == 'enum':
+            reason = (f'{json.dumps(failure.instance, ensure_ascii=False)[:200]} at {where} is not an allowed value. '
+                      'Use only values offered for that field in this case; for output references, cite only '
+                      'pointers of objects supplied in this case.')
+        elif failure.validator == 'const':
+            reason = f'{where} must be exactly {json.dumps(failure.validator_value, ensure_ascii=False)[:200]}.'
+        else:
+            reason = f'{where}: {failure.message[:400]}'
+    else:
+        reason = str(failure)[:500]
+    return {'reason': reason, 'instruction': 'Your previous answer for this case was rejected for the reason above. '
+            'Answer this case again from its evidence, correct that problem, and follow the case schema exactly.'}
+
+
 class Coordinator:
     def __init__(self):
         self.lock = Lock()
@@ -322,11 +348,24 @@ class Coordinator:
             for item in items:
                 if not item['future'].done():item['future'].set_exception(exc)
 
-    def dispatch(self, items):
+    def dispatch(self, items, attempt=1, feedback=None, carried=None):
+        """Send one batch; re-send content-rejected or omitted cases within the attempt cap.
+
+        attempt counts answers requested per case. feedback maps case key -> the
+        rejection reason shown to the judge on a retry; carried maps case key ->
+        the earlier receipt and provider runs, so the final receipt accounts for
+        every paid run and links back to the rejected answer.
+        """
         from .operations import Operations, ROOT
         first = items[0]; ops = first['ops'].scoped(); role = first['role']; operation = first['operation']
         response_type = structured_response(first['response_type'])
+        feedback = feedback or {}; carried = carried or {}
+        # Credit bound: a re-sent case gets exactly one more provider call; the
+        # retry request itself is never retried and never re-sent again.
+        if attempt > 1: ops.max_provider_attempts = 1
         data = pooled(items)
+        for case in data['cases']:
+            if case['case_id'] in feedback: case['payload']['previous_answer_rejected'] = feedback[case['case_id']]
         instructions = case_instructions(operation, ops.budgeted_profile['wire_format'])
         if operation == 'secondary': instructions += '\n' + (ROOT / 'primary_verify.txt').read_text()
         data.update(original_operation=operation, case_instructions=instructions,
@@ -337,7 +376,8 @@ class Coordinator:
         target = ops.routes[role].context_window_tokens-ops.routes[role].max_output_tokens
         if len(items) > 1 and (size > target or size + ops.routes[role].max_output_tokens > ops.routes[role].context_window_tokens):
             middle = len(items)//2
-            self.dispatch(items[:middle]); self.dispatch(items[middle:]); return
+            self.dispatch(items[:middle], attempt, feedback, carried)
+            self.dispatch(items[middle:], attempt, feedback, carried); return
         results = {}; batch_ref = None; error = None
         try:
             # Use the ordinary DSPy runtime, provider usage journal and durable request cache.
@@ -350,8 +390,13 @@ class Coordinator:
                 results[record.case_id] = result_json(record)
         except Exception as exc:
             error = exc
+        retry = []
         for item in items:
             raw = results.get(item['key']); result = None; failure = error; restored = []
+            retry_error = None
+            if error is not None and carried.get(item['key'], {}).get('failure') is not None:
+                # The re-send itself failed: the case keeps its original, informative rejection.
+                retry_error = error; failure = carried[item['key']]['failure']
             if failure is None:
                 try:
                     if raw is None: raise ValueError('Batch omitted this case; other cases remain usable')
@@ -362,13 +407,22 @@ class Coordinator:
                         source_aliases=witness_aliases(data,item['key']))
                     if item['validate']: item['validate'](result)
                 except Exception as exc: failure = exc
+            # A paid batch answered, but this case's content was rejected or omitted:
+            # ask once more for this case alone, within the same attempt cap that
+            # governs provider retries (an owner-set cap of 1 disables this).
+            again = (failure is not None and error is None and attempt < ops.max_provider_attempts
+                     and retryable_case(failure))
             detail=None
             if failure is not None:
                 from .errors import operation_failure,safe_message
                 message=type(failure).__name__+': '+safe_message(failure,[getattr(runtime,'api_key',None)for runtime in ops.runtimes.values()])
                 detail=operation_failure(failure,operation=operation,response_received=batch_ref is not None,
-                                         retryable=False,message=message[:2000])
+                                         retryable=again,message=message[:2000])
                 failure.scientific_error=detail
+            prior = carried.get(item['key'], {})
+            run_refs = list(prior.get('run_refs', []))
+            run_refs += [r for r in (ref.model_dump(mode='json') for ref in ops.run_refs) if r not in run_refs]
+            run_ids = list(prior.get('run_ids', [])) + [r for r in ops.used if r not in prior.get('run_ids', [])]
             saved = dict(kind='budgeted_case_receipt_v1', case_id=item['key'],
                 operation=operation,role=role,wire_format=ops.budgeted_profile['wire_format'],
                 output_alias=item['data'].get('output_alias') or item['data'].get('packet',{}).get('output_alias'),
@@ -378,12 +432,27 @@ class Coordinator:
                 source_aliases=ops.store.put(witness_aliases(data,item['key'])).model_dump(mode='json'),
                 result=result.model_dump(mode='json') if result else None,
                 error=type(failure).__name__ if failure else None,error_detail=detail.model_dump(mode='json')if detail else None,
-                run_refs=[ref.model_dump(mode='json') for ref in ops.run_refs], run_ids=ops.used,
-                **({'echo_restorations':restored} if restored else {}))
+                run_refs=run_refs, run_ids=run_ids,
+                **({'echo_restorations':restored} if restored else {}),
+                **({'attempt':attempt,'previous_receipt_sha256':prior['receipt'],
+                    'retry_feedback':feedback.get(item['key'])} if attempt > 1 else {}),
+                **({'retry_error':type(retry_error).__name__+': '+str(retry_error)[:500]} if retry_error is not None else {}),
+                **({'retry_scheduled':True} if again else {}))
             ref = ops.store.put(saved)
             old = ops.store.head('budgeted-case:' + item['key'])
             ops.store.advance('budgeted-case:' + item['key'], old, ref.sha256)
-            if failure:
+            if again:
+                retry.append((item, case_feedback(failure),
+                              dict(receipt=ref.sha256, run_refs=run_refs, run_ids=run_ids, failure=failure)))
+            elif failure:
                 item['future'].set_exception(failure)
             else:
                 item['future'].set_result((result, saved))
+        if retry:
+            try:
+                self.dispatch([item for item, _, _ in retry], attempt + 1,
+                              {item['key']: reason for item, reason, _ in retry},
+                              {item['key']: prior for item, _, prior in retry})
+            except Exception as exc:
+                for item, _, _ in retry:
+                    if not item['future'].done(): item['future'].set_exception(exc)
