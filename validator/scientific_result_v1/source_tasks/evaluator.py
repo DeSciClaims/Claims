@@ -349,7 +349,7 @@ class PaperEvaluator:
                             ],
                             evidence_anchor_ids=tile.owned_anchor_ids
                             + tile.context_anchor_ids,
-                            source_scope_note="Selected complete five-row source block; do not require an F per CSV cell.",
+                            source_scope_note=archive_scope_note(tile),
                         )
                     )
             except SourceInventoryDefect as exc:
@@ -778,3 +778,19 @@ def expand_evidence(source_frame,current,requests,limit,*,tokenizers=None):
         if aid not in selected and fits(selected|{aid}):selected.add(aid)
     if selected==before:raise Hold('SOURCE','Requested expansion adds no captured evidence')
     return evidence_for(source_frame,[a.anchor_id for a in source_frame.anchors if a.anchor_id in selected])
+
+
+def archive_scope_note(tile):
+    """Scope of one sampled archive block, stated so judges do not score the sample as the export.
+
+    The packet shows only the candidate CSV rows inside this block. Tables, notes and
+    row_count describe the whole table, so without this statement a judge can read
+    '7 declared, 2 shown' as an incomplete export.
+    """
+    base = "Selected complete five-row source block; do not require an F per CSV cell."
+    if tile.first_data_row is None or tile.stop_data_row is None:
+        return base
+    return (base + f" This block is source data rows {tile.first_data_row + 1} through {tile.stop_data_row} of the table."
+            " Candidate CSV rows are shown only for this block; other rows of the same table are deliberately"
+            " omitted from this task and are checked by other samples. Their absence here, and a row_count, locator"
+            " or notes describing the whole table, are not defects. Judge completeness only for the rows of this block.")

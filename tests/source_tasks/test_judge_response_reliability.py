@@ -148,3 +148,13 @@ def test_failed_resend_keeps_the_original_rejection_and_costs_one_call(tmp_path,
     with pytest.raises(ValueError, match='Wrong retained witness'):
         ops.scoped().request('PRIMARY', 'source_match', request('a', 't'), MatchResponse, validate=validate)
     assert len(calls) == 2  # original batch + exactly one re-send; the re-send is never retried
+
+
+def test_archive_note_states_the_sampled_rows_so_the_sample_is_not_scored_as_the_export():
+    from types import SimpleNamespace
+    from validator.scientific_result_v1.source_tasks.evaluator import archive_scope_note
+    base = 'Selected complete five-row source block; do not require an F per CSV cell.'
+    tail = archive_scope_note(SimpleNamespace(first_data_row=5, stop_data_row=7))  # last 2 rows of a 7-row table
+    assert tail.startswith(base) and 'source data rows 6 through 7' in tail
+    assert 'deliberately omitted' in tail and 'row_count' in tail and 'not defects' in tail
+    assert archive_scope_note(SimpleNamespace(first_data_row=None, stop_data_row=None)) == base
