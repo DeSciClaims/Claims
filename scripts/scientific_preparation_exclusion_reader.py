@@ -8,6 +8,7 @@ import json
 from urllib.parse import quote
 
 KIND='claims_source_preparation_exclusion_v1'
+EMPTY_PDF_SHA256=hashlib.sha256(b'').hexdigest()
 
 def _get(backend,round_id):
     return backend._request('GET','/internal/competition/scientific/preparation-exclusions/'+quote(round_id,safe=''))
@@ -20,9 +21,33 @@ def _validate(row,raw,record):
         !=(record['round_id'],row['stage'],row['paper_id'],record['configuration_sha256']) or
         receipt.get('source_sha256')!=row['source_sha256'] or receipt.get('applies_to_all_entrants') is not True or
         receipt.get('score_measured') is not False or receipt.get('execution_attempted') is not False or
-        receipt.get('reason')!='PREPARATION_DEADLINE_EXHAUSTED'):
+        receipt.get('reason') not in {'PREPARATION_DEADLINE_EXHAUSTED','EMPTY_FROZEN_SOURCE'}):
         raise ValueError('Preparation exclusion scope or disposition mismatch')
+    if receipt['reason']=='EMPTY_FROZEN_SOURCE' and (row['source_sha256']!=EMPTY_PDF_SHA256 or receipt.get('preparation_clock') is not None):
+        raise ValueError('Empty-source exclusion requires the frozen empty PDF and no fabricated clock')
     return receipt
+
+def _validate_clock(store,receipt,record):
+    if receipt['reason']=='EMPTY_FROZEN_SOURCE':return
+    policy=record['configuration_sha256']
+    configuration=record.get('rules_public',{}).get('configuration',{})
+    continuation=configuration.get('scientific_scoring',{}).get('sampling_policy_continuation')
+    if continuation is not None:
+        from validator.scientific_result_v1.source_tasks.seed_continuation import equivalent_settings
+        original=continuation['original_policy']
+        raw=store.get_blob(policy)
+        current={'relative_path':'blobs/'+policy,'sha256':policy,'byte_length':len(raw),'media_type':'application/octet-stream'}
+        equivalent_settings(store,original,current,record['round_id'])
+        policy=original['sha256']
+    ref=receipt['preparation_clock'];raw=store.get_blob(ref['sha256'])
+    if len(raw)!=ref['byte_length'] or hashlib.sha256(raw).hexdigest()!=ref['sha256']:
+        raise ValueError('Preparation exclusion clock hash/length mismatch')
+    clock=json.loads(raw)
+    from validator.scientific_result_v1.source_tasks.store import canonical,sha
+    scope=sha(canonical([record['round_id'],receipt['paper_id'],receipt['source_sha256'],policy]))
+    if clock['binding']!=scope or clock['deadline']>receipt['recorded_at_epoch']:
+        raise ValueError('Preparation exclusion precedes its bound deadline')
+
 
 def _pairs(row,pairs,entries,configuration):
     baseline=[e for e in entries if e['role'] in {'reference','incumbent'}]
@@ -52,10 +77,13 @@ def install(*,round_id,configuration_sha256):
     def authorized(backend,rid,record=None):
         if rid!=round_id:return None
         record=record or backend.get_round(rid)
-        spec=record['rules_public']['configuration'].get('scientific_scoring',{})
-        if (record['configuration_sha256']!=configuration_sha256 or
-            spec.get('first_round_scoring',{}).get('round_id')!=rid or
-            spec.get('experimental_launch',{}).get('round_id')!=rid):
+        configuration=record.get('rules_public',{}).get('configuration',{})
+        spec=configuration.get('scientific_scoring',{})
+        from competition.scientific_production_scoring import configured_policy
+        official=configured_policy(configuration,rid)
+        legacy=(spec.get('first_round_scoring',{}).get('round_id')==rid and
+                spec.get('experimental_launch',{}).get('round_id')==rid)
+        if record['configuration_sha256']!=configuration_sha256 or not (official or legacy):
             raise ValueError('Preparation exclusion adapter requires its approved round and configuration')
         return record
 
@@ -72,13 +100,7 @@ def install(*,round_id,configuration_sha256):
                 if pid not in sample or sample[pid]['source_sha256']!=row['source_sha256']:
                     raise ValueError('Preparation exclusion differs from frozen source sample')
                 receipt=_validate(row,store.get_blob(row['receipt_sha256']),record)
-                clock_ref=receipt['preparation_clock'];raw=store.get_blob(clock_ref['sha256'])
-                if len(raw)!=clock_ref['byte_length'] or sha(raw)!=clock_ref['sha256']:
-                    raise ValueError('Preparation exclusion clock hash/length mismatch')
-                clock=json.loads(raw)
-                scope=sha(canonical([rid,pid,row['source_sha256'],configuration_sha256]))
-                if clock['binding']!=scope or clock['deadline']>receipt['recorded_at_epoch']:
-                    raise ValueError('Preparation exclusion precedes its bound deadline')
+                _validate_clock(store,receipt,record)
         return rows
 
     def verify_grid(rid,stage,*,backend,pairs,round_record=None):
