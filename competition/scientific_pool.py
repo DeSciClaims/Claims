@@ -23,6 +23,7 @@ class ScientificPoolService:
     prepared_paper:object
     operations_for_paper:object
     first_round_scoring:object=None
+    sampling_policy_continuation:object=None
 
     def __call__(self,*,round_id,configuration_sha256,rules_revision,paper_id,stage,
                  artifacts_by_hotkey,baseline_hotkey,challenger_hotkeys,
@@ -71,11 +72,14 @@ class ScientificPoolService:
                     csv_files=[self.store.put_named(alias+'/'+t['csv_file'],(directory/t['csv_file']).read_bytes(),'text/csv') for t in payload['tables']]
             record_data.update(extraction_json=extraction_json,table_csv_files=csv_files)
             packages.append(SubmittedPackage(**record_data))
-        # A separate sealed reference helper must remain in the pool even when not scored.
-        if plan.reference_alias not in {p.output_alias for p in packages}:
-            reference=prepared.get('reference_package')
-            if reference is None:raise Hold('EVALUATOR','Sealed reference helper missing from complete pool')
-            packages.append(reference)
+        # Only the actual baseline and scheduled challengers are required.
+        # The sealed reference remains available for the ordinary fallback path.
+        if self.sampling_policy_continuation is not None:
+            from validator.scientific_result_v1.source_tasks.sampling_continuation import retain_for_pool
+            retain_for_pool(self.store,self.sampling_policy_continuation,round_id=round_id,stage=stage,
+                paper_id=paper_id,source_packet=packet,source_frame=prepared['source_frame'],
+                packages=packages,secret=prepared['secret'],original_commitment=prepared['commitment'],
+                current_policy_sha256=configuration_sha256)
         import json
         from validator.scientific_result_v1.source_tasks.contracts import SampledSilverReceipt,FileRef,SourceFrame
         from validator.scientific_result_v1.source_tasks.operations import retained_usage

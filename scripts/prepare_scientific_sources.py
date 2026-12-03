@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 from competition.execution_policy import execution_policy
 from competition.intake_lock import CompetitionBackend
 from competition.round_evaluation import round_evaluation
-from competition.scientific_factory import create_scientific_policy
+from competition.scientific_factory import create_scientific_policy,source_preparation_policy
 from validator.scientific_result_v1.source_tasks.contracts import SourceDocument, SourcePacket
 from validator.scientific_result_v1.source_tasks.operations import Hold
 from validator.scientific_result_v1.source_tasks.preparation import prepare_paper
@@ -73,11 +73,13 @@ def prepare_round(row, backend, fetcher, *, stop=None, completed=None):
         parsed.mkdir(parents=True,exist_ok=True)
         ops=pool.operations_for_paper(rid,stages[0],paper_id,row['configuration_sha256'])
         ops.ocr_scale=configuration['scientific_scoring'].get('recovery',{}).get('source_parser',{}).get('ocr_scale',3.0)
-        scope=sha(canonical([rid,paper_id,meta['source_sha256'],row['configuration_sha256']]))
+        preparation_policy=source_preparation_policy(configuration,row['configuration_sha256'])
+        ops.policy_hash=preparation_policy
+        scope=sha(canonical([rid,paper_id,meta['source_sha256'],preparation_policy]))
         _,ops.deadline=store.generation('source-preparation:'+scope,scope,timeout=7200)
         try:
             prepare_paper(store=store,packet=packet,parsed_directories={document.document_uid:parsed},
-                operations=ops,stages=stages,policy_sha256=row['configuration_sha256'])
+                operations=ops,stages=stages,policy_sha256=preparation_policy)
         except Hold as exc:
             return {'status':'held','paper_id':paper_id,'stages':stages,'category':exc.category}
         return {'status':'prepared','paper_id':paper_id,'stages':stages}

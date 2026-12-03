@@ -44,10 +44,24 @@ def document(store,ref):return json.loads(read(store,ref))
 def equivalent_settings(store,old_ref,new_ref,round_id):
     old=document(store,old_ref);new=document(store,new_ref)
     if old_ref['sha256']==new_ref['sha256']:raise ValueError('Continuation requires distinct original/current policies')
+    official='production_scoring' in old['scientific_scoring'] or 'production_scoring' in new['scientific_scoring']
+    if official:
+        expected={'kind':'claims_scientific_production_scoring_v1','round_id':round_id,
+            'coverage_target':'4/5','coverage_threshold_behavior':'report_only','unresolved_credit':'zero',
+            'retain_unresolved_denominators':True,'ranking_score':'conservative_lower_bound'}
+        for config in (old,new):
+            spec=config['scientific_scoring']
+            if (canonical(spec.get('production_scoring'))!=canonical(expected)
+                or spec.get('first_round_scoring') is not None or spec.get('experimental_launch') is not None):
+                raise ValueError('Continuation requires exact round-bound official scoring policies')
+        descriptor=new['scientific_scoring'].get('sampling_policy_continuation')
+        if (descriptor!={'kind':'claims_reference_helper_removal_v1','original_policy':old_ref}
+            or old['scientific_scoring'].get('sampling_policy_continuation') is not None):
+            raise ValueError('Continuation lacks the approved reference-helper removal origin')
     for config in (old,new):
         spec=config['scientific_scoring']
-        if (spec['first_round_scoring']['round_id']!=round_id
-            or spec['experimental_launch']['round_id']!=round_id
+        if ((not official and (spec['first_round_scoring']['round_id']!=round_id
+             or spec['experimental_launch']['round_id']!=round_id))
             or spec['settings']['sha256']!=spec['settings_sha256']):
             raise ValueError('Continuation requires exact round-bound scientific policies')
     a=document(store,old['scientific_scoring']['settings'])
@@ -57,11 +71,13 @@ def equivalent_settings(store,old_ref,new_ref,round_id):
         if not re.fullmatch('[0-9a-f]{64}',str(digest)):raise ValueError('Missing scientific implementation identity')
     if canonical(a)!=canonical(b):raise ValueError('Scientific settings changed; seed carry-forward is forbidden')
     x=copy.deepcopy(old);y=copy.deepcopy(new)
+    if official:y['scientific_scoring'].pop('sampling_policy_continuation')
     for config in (x,y):
         files=config['competition_policy_runtime']['source_sha256']
-        if not re.fullmatch('[0-9a-f]{64}',str(files.get('scientific_factory.py'))):
-            raise ValueError('Missing scientific factory identity')
-        files['scientific_factory.py']='OWNER_APPROVED_IMPLEMENTATION_TRANSITION'
+        for name in (('scientific_factory.py','scientific_pool.py') if official else ('scientific_factory.py',)):
+            if not re.fullmatch('[0-9a-f]{64}',str(files.get(name))):
+                raise ValueError('Missing scientific implementation identity')
+            files[name]='OWNER_APPROVED_IMPLEMENTATION_TRANSITION'
         spec=config['scientific_scoring'];spec['settings']=None;spec['settings_sha256']=None
     if canonical(x)!=canonical(y):raise ValueError('Policy changed outside the approved implementation identity fields')
 

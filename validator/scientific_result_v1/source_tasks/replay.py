@@ -60,7 +60,7 @@ def replay(store,ref,*,error_registry=None):
         raise ValueError('Original source binding changed')
     aliases=[p.output_alias for p in packages]
     active={plan.baseline_alias,*plan.challenger_aliases}
-    if len(aliases)!=len(set(aliases)) or not active<={*aliases} or plan.reference_alias not in aliases:
+    if len(aliases)!=len(set(aliases)) or not active<={*aliases}:
         raise ValueError('Incomplete sealed package pool')
     if {g.output_alias for g in receipt.deterministic_gates}!=active or len(receipt.deterministic_gates)!=len(active):
         raise ValueError('Incomplete or duplicate mechanical gates')

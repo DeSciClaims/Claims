@@ -1,3 +1,14 @@
+> **Owner-approved amendment, 3 December 2026:** scientific judging requires
+> the current baseline (incumbent when present) and scheduled challengers. A
+> separate unscored reference-miner output is no longer mandatory. Its absence
+> must not block judging or receipt replay. The independently supplied paper
+> remains the authority. The sealed reference package remains available for the
+> existing incumbent-failure fallback. Existing frozen source preparations and
+> sampling secrets/commitments may carry forward under an explicit, hash-bound
+> implementation-only amendment; models, parser, weights, budgets, source bytes
+> and submitted extraction bytes must remain unchanged. This supersedes the
+> mandatory reference-helper clauses in §§6.1 and 7 for this policy.
+
 > **Owner-approved normal-round amendment, 2 December 2026:** an explicit,
 > round-bound `scientific_scoring.production_scoring` descriptor with kind
 > `claims_scientific_production_scoring_v1` makes the existing failure-tolerant

@@ -176,7 +176,12 @@ def create_scientific_policy(row,backend,configuration):
             generation_timeout_seconds=settings.sealed_evaluation_timeout_seconds,
             failure_tolerance_policy=continuation_policy('4/5') if first_round_scoring is not None else None,
             diagnostic_runtime_controls=controls,gate=request_gate,budgeted_profile=optimized)
-    pool=ScientificPoolService(store,prepared,operations,first_round_scoring)
+    continuation=spec.get('sampling_policy_continuation')
+    if continuation is not None:
+        from validator.scientific_result_v1.source_tasks.seed_continuation import equivalent_settings
+        current=store.put(configuration).model_dump(mode='json')
+        equivalent_settings(store,continuation['original_policy'],current,row['round_id'])
+    pool=ScientificPoolService(store,prepared,operations,first_round_scoring,continuation)
     return FrozenScientificEvaluationPolicy(row['round_id'],row['configuration_sha256'],configuration,pool,int(row.get('rules_revision',1)))
 
 
@@ -211,6 +216,12 @@ def bind_scientific_worker_sources(base,backend):
     return PreparedScientificPaperInputs(base,store),PreparedScientificPdfFetcher(store)
 
 
+def source_preparation_policy(configuration,current_policy_sha256):
+    """Reuse source-only requests/clocks under the verified implementation transition."""
+    continuation=configuration.get('scientific_scoring',{}).get('sampling_policy_continuation')
+    return continuation['original_policy']['sha256'] if continuation is not None else current_policy_sha256
+
+
 def create_source_preparer(row,backend,configuration,fetcher):
     """The former Bronze preparation slot prepares source tasks, never claim-unit truth."""
     from validator.scientific_result_v1.source_tasks.contracts import SourceDocument
@@ -242,11 +253,13 @@ def create_source_preparer(row,backend,configuration,fetcher):
             # Source preparation is measured separately from the immutable post-seal deadline.
             parser_options=configuration['scientific_scoring'].get('recovery',{}).get('source_parser',{})
             ops.ocr_scale=parser_options.get('ocr_scale',3.0)
-            preparation_scope=sha(canonical([round_id,paper_id,meta['source_sha256'],row['configuration_sha256']]))
+            preparation_policy=source_preparation_policy(configuration,row['configuration_sha256'])
+            ops.policy_hash=preparation_policy
+            preparation_scope=sha(canonical([round_id,paper_id,meta['source_sha256'],preparation_policy]))
             _,source_deadline=pool.store.generation('source-preparation:'+preparation_scope,preparation_scope,timeout=7200)
             ops.deadline=source_deadline
             try:
-                prepare_paper(store=pool.store,packet=packet,parsed_directories={document.document_uid:parsed},operations=ops,stages=stages,policy_sha256=row['configuration_sha256'])
+                prepare_paper(store=pool.store,packet=packet,parsed_directories={document.document_uid:parsed},operations=ops,stages=stages,policy_sha256=preparation_policy)
                 return ('PREPARED',paper_id)
             except Hold as exc:return ('HOLD',{'paper_id':paper_id,'category':exc.category,'reason':str(exc)})
         from concurrent.futures import ThreadPoolExecutor,as_completed

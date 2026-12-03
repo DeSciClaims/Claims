@@ -94,3 +94,66 @@ def test_closed_authorization_contract(tmp_path,change):
     else:value['preserve']['outputs']=False
     approve(store,value,kwargs)
     with pytest.raises(ValueError):contract.verify(store,**kwargs)
+
+
+def official_fixture(tmp_path):
+    from competition.scientific_production_scoring import production_policy
+    store,value,kwargs=fixture(tmp_path)
+    old=contract.document(store,value['original_policy']);new=contract.document(store,value['current_policy'])
+    for config in (old,new):
+        spec=config['scientific_scoring'];spec.pop('first_round_scoring');spec.pop('experimental_launch')
+        spec['production_scoring']=production_policy('round')
+        config['competition_policy_runtime']['source_sha256']['scientific_pool.py']='7'*64
+    old_ref=store.put(old).model_dump(mode='json')
+    new['competition_policy_runtime']['source_sha256']['scientific_pool.py']='8'*64
+    new['scientific_scoring']['sampling_policy_continuation']={'kind':'claims_reference_helper_removal_v1','original_policy':old_ref}
+    new_ref=store.put(new).model_dump(mode='json')
+    original=seed_commitment(kwargs['secret'],kwargs['scope'],kwargs['source_packet_sha256'],old_ref['sha256'])
+    prepared=contract.document(store,value['prepared_source']);prepared['seeds_by_stage']['final']['commitment']=original
+    prepared_ref=store.put(prepared).model_dump(mode='json')
+    store.advance('prepared-source:round:paper',value['prepared_source']['sha256'],prepared_ref['sha256'])
+    value.update(original_policy=old_ref,current_policy=new_ref,prepared_source=prepared_ref,original_commitment=original)
+    kwargs.update(current_policy_sha256=new_ref['sha256'],original_commitment=original)
+    return store,value,kwargs
+
+
+def test_official_helper_removal_preserves_the_committed_seed_and_sealed_pool(tmp_path):
+    store,value,kwargs=official_fixture(tmp_path);approve(store,value,kwargs)
+    assert contract.verify(store,**kwargs)==value
+    with pytest.raises(ValueError):contract.verify(store,**{**kwargs,'input_pool_sha256':'9'*64})
+
+
+@pytest.mark.parametrize('change',['model','parser','worker','unrelated_code','wrong_origin','missing_approval'])
+def test_official_continuation_rejects_other_policy_changes(tmp_path,change):
+    store,value,kwargs=official_fixture(tmp_path);new=contract.document(store,value['current_policy'])
+    settings=contract.document(store,new['scientific_scoring']['settings'])
+    if change=='model':settings['model_routes'][0]['model']='different'
+    elif change=='parser':settings['source_parser_digest']='9'*64
+    elif change=='worker':new['worker_policy']['dollar_limit_usd']=1
+    elif change=='unrelated_code':new['competition_policy_runtime']['source_sha256']['other.py']='9'*64
+    elif change=='wrong_origin':new['scientific_scoring']['sampling_policy_continuation']['original_policy']=value['current_policy']
+    else:new['scientific_scoring'].pop('sampling_policy_continuation')
+    ref=store.put(settings).model_dump(mode='json');new['scientific_scoring'].update(settings=ref,settings_sha256=ref['sha256'])
+    value['current_policy']=store.put(new).model_dump(mode='json');kwargs['current_policy_sha256']=value['current_policy']['sha256'];approve(store,value,kwargs)
+    with pytest.raises(ValueError):contract.verify(store,**kwargs)
+
+
+def test_automatic_continuation_binds_actual_packages_without_changing_preparation(tmp_path):
+    from types import SimpleNamespace
+    from validator.scientific_result_v1.source_tasks.sampling_continuation import retain_for_pool
+    store,value,kwargs=official_fixture(tmp_path)
+    packet=contract.document(store,value['source_packet']);frame=contract.document(store,value['source_frame'])
+    packages=[SimpleNamespace(model_dump=lambda **_:dict(output_alias='incumbent',original='retained')),
+              SimpleNamespace(model_dump=lambda **_:dict(output_alias='challenger',original='retained'))]
+    kwargs['input_pool_sha256']=sha(canonical(sorted((p.model_dump(mode='json')for p in packages),key=lambda p:p['output_alias'])))
+    descriptor={'kind':'claims_reference_helper_removal_v1','original_policy':value['original_policy']}
+    before=store.head('prepared-source:round:paper')
+    args=dict(round_id='round',stage='final',paper_id='paper',source_packet=packet,source_frame=frame,
+        packages=packages,secret=kwargs['secret'],original_commitment=kwargs['original_commitment'],current_policy_sha256=kwargs['current_policy_sha256'])
+    retain_for_pool(store,descriptor,**args)
+    head=store.head(contract.key(kwargs['scope'],kwargs['current_policy_sha256']))
+    result=contract.verify(store,**kwargs)
+    assert result['input_pool_sha256']==kwargs['input_pool_sha256']
+    assert store.head('prepared-source:round:paper')==before
+    retain_for_pool(store,descriptor,**args)
+    assert store.head(contract.key(kwargs['scope'],kwargs['current_policy_sha256']))==head

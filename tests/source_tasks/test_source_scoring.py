@@ -174,6 +174,7 @@ def test_lossless_packet_index_and_gate_separate_from_science(generated):
     "variant,expected",
     [
         ("perfect", Fraction(1)),
+        ("incumbent_without_reference_helper", Fraction(1)),
         ("sharded", Fraction(1)),
         ("source_batches", Fraction(1)),
         ("wrong_value", Fraction(0)),
@@ -334,7 +335,7 @@ def test_full_p005_pool_freezes_exact_scores_and_replays_without_provider(
         reference_fallback_used=False,
         baseline_alias="a",
         challenger_aliases=["b"],
-        reference_alias="a",
+        reference_alias="unexecuted-reference" if variant=="incumbent_without_reference_helper" else "a",
         source_grid=store.put(grid),
         parent_plan_sha256=None,
         reason="INITIAL",
@@ -413,7 +414,7 @@ def test_full_p005_pool_freezes_exact_scores_and_replays_without_provider(
                 output_alias=alias,
                 source_packet_sha256=sha(canonical(packet)),
                 pipeline_digest=sha(alias.encode()),
-                roles=["BASELINE", "BRONZE"] if alias == "a" else ["CHALLENGER"],
+                roles=(["BASELINE"] if variant=="incumbent_without_reference_helper" else ["BASELINE", "BRONZE"]) if alias == "a" else ["CHALLENGER"],
                 execution_receipt=store.put({"terminal": "completed"}),
                 state="COMPLETED",
                 extraction_json=store.put_named(
@@ -1545,3 +1546,14 @@ def test_assertion_wrapper_columns_preserve_every_original_and_reject_bad_rows(g
 @pytest.mark.parametrize('variant,expected', [('perfect',Fraction(1)),('wrong_value',Fraction(0)),('shared_storage',Fraction(1)),('tolerant_network',None),('tolerant_source_build',None)])
 def test_parallel_submissions_overlap_without_changing_scores_or_replay(generated,tmp_path,monkeypatch,variant,expected):
     test_full_p005_pool_freezes_exact_scores_and_replays_without_provider(generated,tmp_path,variant,expected,parallel=True,monkeypatch=monkeypatch)
+
+@pytest.mark.parametrize('missing',['a','b'])
+def test_removing_reference_helper_does_not_allow_a_missing_scored_pipeline(generated,tmp_path,monkeypatch,missing):
+    from validator.scientific_result_v1.source_tasks.evaluator import PaperEvaluator
+    original=PaperEvaluator.evaluate
+    def omit(self,**kwargs):
+        kwargs['packages']=[p for p in kwargs['packages']if p.output_alias!=missing]
+        return original(self,**kwargs)
+    monkeypatch.setattr(PaperEvaluator,'evaluate',omit)
+    with pytest.raises(ValueError,match='Incomplete compared pool'):
+        test_full_p005_pool_freezes_exact_scores_and_replays_without_provider(generated,tmp_path,'perfect',Fraction(1),monkeypatch=monkeypatch)

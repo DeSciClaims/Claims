@@ -55,7 +55,10 @@ weight and receive zero demonstrated credit. Confirmed mechanical failures remai
 G=0. The 80% completion target is reporting only; it cannot veto a score or winner.
 Completion and failure causes are retained separately from scientific correctness.
 The formula remains `Q = G × P × (7C + 2T) / 9`, or `G × P × C` without tables.
-Normal incumbent, advancement, code/team and tie rules apply. An explicitly frozen
+Normal incumbent, advancement, code/team and tie rules apply. Scientific judging
+requires the incumbent/baseline and challengers; an extra reference-miner helper
+output is not required. The sealed reference package is retained for the existing
+incumbent-failure fallback. An explicitly frozen
 `claims_common_eligibility_v3` policy requires 50% usable common papers per stage
 (10/20, 60/120, 250/500). Source-side exclusions apply to every entrant equally.
 

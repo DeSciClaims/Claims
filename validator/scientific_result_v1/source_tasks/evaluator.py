@@ -188,7 +188,7 @@ class PaperEvaluator:
             raise ValueError("Duplicate output alias")
         aliases = {p.output_alias for p in packages}
         active = {comparison_plan.baseline_alias, *comparison_plan.challenger_aliases}
-        if not active <= aliases or comparison_plan.reference_alias not in aliases:
+        if not active <= aliases:
             raise ValueError("Incomplete compared pool")
         for p in packages:
             if (p.paper_id, p.round_id, p.source_packet_sha256) != (
