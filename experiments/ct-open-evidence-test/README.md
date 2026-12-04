@@ -6,13 +6,13 @@ This folder holds the test of that question on [CT Open](https://ct-open.net), t
 
 ## Status
 
-**Draft plan, not frozen. Nothing has been run.** The plan is published before any forecast is requested, so that the test cannot be shaped by its results.
+**Draft plan (draft 3, 4 December 2026), not frozen. Nothing has been run.** The plan is published before any forecast is requested, so that the test cannot be shaped by its results. Its last section lists what changed since the first draft of 1 December.
 
 ## Contents
 
 | File | What it is |
 |---|---|
-| `ANALYSIS_PLAN.md` | The analysis plan: hypotheses, sample, forecaster, arms, paper set and dossier rules, measures, power, stopping rules, and what we will report for each outcome |
+| `ANALYSIS_PLAN.md` | The analysis plan: hypotheses, sample, forecaster, arms, paper set and card rules, contamination and no-search checks, measures, power, stopping rules, and what we will report for each outcome |
 
 ## Still to come
 
@@ -21,4 +21,4 @@ This folder holds the test of that question on [CT Open](https://ct-open.net), t
 - The counting and power scripts behind the numbers in the plan
 - Run logs and results
 
-How the papers behind the dossiers were selected is not published before the results. The list itself is fixed by hash before any run.
+How the papers behind the cards were selected is not published before the results. The list itself is fixed by hash before any run.
