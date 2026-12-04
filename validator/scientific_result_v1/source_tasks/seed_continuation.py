@@ -15,6 +15,12 @@ FIELDS={'kind','scope','prepared_source','source_packet','source_frame','origina
     'current_policy','original_commitment','secret_sha256','input_pool_sha256',
     'approved_by','approved_at','reason','preserve'}
 PRESERVE={'seed':True,'source':True,'outputs':True,'deadlines':True}
+TIMING_RESTART='claims_unbounded_judging_restart_v1'
+
+def authorization(descriptor):
+    if (descriptor or {}).get('kind') == TIMING_RESTART:
+        return 'JUDGING_DEADLINE_POLICY_RESTART', {**PRESERVE, 'deadlines':False}
+    return 'NONSCIENTIFIC_IMPLEMENTATION_TRANSITION', dict(PRESERVE)
 
 def canonical(value):
     return json.dumps(value,sort_keys=True,separators=(',',':'),ensure_ascii=False,allow_nan=False).encode()
@@ -44,6 +50,42 @@ def document(store,ref):return json.loads(read(store,ref))
 def equivalent_settings(store,old_ref,new_ref,round_id):
     old=document(store,old_ref);new=document(store,new_ref)
     if old_ref['sha256']==new_ref['sha256']:raise ValueError('Continuation requires distinct original/current policies')
+    descriptor=new['scientific_scoring'].get('sampling_policy_continuation') or {}
+    if descriptor.get('kind') == TIMING_RESTART:
+        if set(descriptor)!={'kind','original_policy','previous_policy'} or descriptor['original_policy']!=old_ref:
+            raise ValueError('Judging restart lacks the original and preceding policies')
+        previous_ref=descriptor['previous_policy']
+        if previous_ref['sha256'] in {new_ref['sha256'],old_ref['sha256']}:
+            if previous_ref!=old_ref:raise ValueError('Cyclic judging restart policy')
+        else:
+            previous=document(store,previous_ref)
+            if (previous['scientific_scoring'].get('sampling_policy_continuation') or {}).get('kind') == TIMING_RESTART:
+                raise ValueError('Nested judging restarts require a new explicit contract')
+            equivalent_settings(store,old_ref,previous_ref,round_id)
+        previous=document(store,previous_ref)
+        expected={'kind':'claims_scientific_production_scoring_v1','round_id':round_id,
+            'coverage_target':'4/5','coverage_threshold_behavior':'report_only','unresolved_credit':'zero',
+            'retain_unresolved_denominators':True,'ranking_score':'conservative_lower_bound'}
+        for config in (previous,new):
+            if config['scientific_scoring'].get('production_scoring')!=expected:
+                raise ValueError('Judging restart changed official scoring criteria')
+        x=copy.deepcopy(previous);y=copy.deepcopy(new)
+        for config in (x,y):
+            spec=config['scientific_scoring'];settings=document(store,spec['settings'])
+            if spec['settings_sha256']!=spec['settings']['sha256']:
+                raise ValueError('Judging restart settings binding changed')
+            identity=settings.pop('implementation_digest',None)
+            if not re.fullmatch('[0-9a-f]{64}',str(identity)):raise ValueError('Missing scientific implementation identity')
+            spec['settings']=settings;spec.pop('settings_sha256');spec.pop('sampling_policy_continuation',None)
+            files=config['competition_policy_runtime']['source_sha256']
+            if not re.fullmatch('[0-9a-f]{64}',str(files.get('scientific_factory.py'))):
+                raise ValueError('Missing scientific factory identity')
+            files['scientific_factory.py']='OWNER_APPROVED_JUDGING_CLOCK_TRANSITION'
+        controls=y['scientific_scoring']['runtime_controls']
+        if controls.pop('judging_deadline_policy',None)!='unbounded_v1':
+            raise ValueError('Judging restart must explicitly remove the overall deadline')
+        if canonical(x)!=canonical(y):raise ValueError('Judging restart changed policy outside timing and implementation identity')
+        return
     official='production_scoring' in old['scientific_scoring'] or 'production_scoring' in new['scientific_scoring']
     if official:
         expected={'kind':'claims_scientific_production_scoring_v1','round_id':round_id,
@@ -84,6 +126,8 @@ def equivalent_settings(store,old_ref,new_ref,round_id):
 def validate_record(store,ref,*,scope,source_packet_sha256,source_frame_sha256,
                     current_policy_sha256,input_pool_sha256,secret,original_commitment):
     value=document(store,ref)
+    current=document(store,value['current_policy'])
+    reason,preserve=authorization(current['scientific_scoring'].get('sampling_policy_continuation'))
     names=('protocol_id','round_id','stage','paper_id')
     if (set(value)!=FIELDS or value['kind']!=KIND or tuple(value['scope'].get(k) for k in names)!=tuple(scope)
         or set(value['scope'])!=set(names) or scope[0]!=PROTOCOL
@@ -94,8 +138,8 @@ def validate_record(store,ref,*,scope,source_packet_sha256,source_frame_sha256,
         or value['input_pool_sha256']!=input_pool_sha256
         or value['original_commitment']!=original_commitment
         or value['secret_sha256']!=sha(secret) or len(secret)!=32
-        or value['reason']!='NONSCIENTIFIC_IMPLEMENTATION_TRANSITION'
-        or canonical(value['preserve'])!=canonical(PRESERVE)
+        or value['reason']!=reason
+        or canonical(value['preserve'])!=canonical(preserve)
         or not isinstance(value['approved_by'],str) or not 1<=len(value['approved_by'])<=128
         or type(value['approved_at']) not in {int,float} or not math.isfinite(value['approved_at']) or value['approved_at']<=0):
         raise ValueError('Seed continuation scope, authorization or original inputs changed')

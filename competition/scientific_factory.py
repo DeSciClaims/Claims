@@ -254,9 +254,13 @@ def create_source_preparer(row,backend,configuration,fetcher):
             parser_options=configuration['scientific_scoring'].get('recovery',{}).get('source_parser',{})
             ops.ocr_scale=parser_options.get('ocr_scale',3.0)
             preparation_policy=source_preparation_policy(configuration,row['configuration_sha256'])
-            ops.policy_hash=preparation_policy
+            # Preserve the committed sampling policy. A full timing restart
+            # gives previously unprepared sources fresh bounded model attempts.
+            ops.policy_hash=row['configuration_sha256'] if ops.unbounded_judging else preparation_policy
             preparation_scope=sha(canonical([round_id,paper_id,meta['source_sha256'],preparation_policy]))
-            _,source_deadline=pool.store.generation('source-preparation:'+preparation_scope,preparation_scope,timeout=7200)
+            from validator.scientific_result_v1.source_tasks.timing import generation_deadline
+            source_deadline=generation_deadline(pool.store,'source-preparation:'+preparation_scope,preparation_scope,
+                timeout=None if ops.unbounded_judging else 7200)
             ops.deadline=source_deadline
             try:
                 prepare_paper(store=pool.store,packet=packet,parsed_directories={document.document_uid:parsed},operations=ops,stages=stages,policy_sha256=preparation_policy)

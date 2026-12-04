@@ -275,7 +275,8 @@ class Coordinator:
                 self.running.add(group)
                 Thread(target=self.flush, args=(group,ops.budgeted_profile['coalescing_window_seconds']), daemon=True).start()
         try:
-            result, saved = item['future'].result(timeout=max(.01, ops.deadline-time.time()))
+            from .timing import remaining_timeout
+            result, saved = item['future'].result(timeout=remaining_timeout(ops.deadline))
         except TimeoutError as exc:
             raise Hold('EVALUATOR', 'Deadline expired while waiting for a batched case') from exc
         except Exception:

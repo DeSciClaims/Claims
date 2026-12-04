@@ -157,3 +157,50 @@ def test_automatic_continuation_binds_actual_packages_without_changing_preparati
     assert store.head('prepared-source:round:paper')==before
     retain_for_pool(store,descriptor,**args)
     assert store.head(contract.key(kwargs['scope'],kwargs['current_policy_sha256']))==head
+
+
+def timing_fixture(tmp_path):
+    store,value,kwargs=official_fixture(tmp_path)
+    previous=value['current_policy']
+    new=contract.document(store,previous)
+    new['scientific_scoring']['runtime_controls']={'judging_deadline_policy':'unbounded_v1'}
+    old=contract.document(store,value['original_policy'])
+    old['scientific_scoring']['runtime_controls']={}
+    previous_doc=contract.document(store,previous);previous_doc['scientific_scoring']['runtime_controls']={}
+    original=store.put(old).model_dump(mode='json')
+    previous_doc['scientific_scoring']['sampling_policy_continuation']['original_policy']=original
+    previous=store.put(previous_doc).model_dump(mode='json')
+    descriptor={'kind':contract.TIMING_RESTART,'original_policy':original,'previous_policy':previous}
+    new['scientific_scoring']['sampling_policy_continuation']=descriptor
+    current=store.put(new).model_dump(mode='json')
+    original_commitment=seed_commitment(kwargs['secret'],kwargs['scope'],kwargs['source_packet_sha256'],original['sha256'])
+    prepared=contract.document(store,value['prepared_source']);prepared['seeds_by_stage']['final']['commitment']=original_commitment
+    prepared_ref=store.put(prepared).model_dump(mode='json')
+    store.advance('prepared-source:round:paper',value['prepared_source']['sha256'],prepared_ref['sha256'])
+    reason,preserve=contract.authorization(descriptor)
+    value.update(original_policy=original,current_policy=current,prepared_source=prepared_ref,
+                 original_commitment=original_commitment,reason=reason,preserve=preserve)
+    kwargs.update(current_policy_sha256=current['sha256'],original_commitment=original_commitment)
+    return store,value,kwargs
+
+
+def test_timing_restart_preserves_seed_outputs_and_explicitly_replaces_deadline(tmp_path):
+    store,value,kwargs=timing_fixture(tmp_path);approve(store,value,kwargs)
+    assert contract.verify(store,**kwargs)==value
+    assert value['preserve']=={'seed':True,'source':True,'outputs':True,'deadlines':False}
+
+
+@pytest.mark.parametrize('change',['models','worker','retry','missing_timing','preserve_deadline'])
+def test_timing_restart_cannot_change_other_rules(tmp_path,change):
+    store,value,kwargs=timing_fixture(tmp_path)
+    new=contract.document(store,value['current_policy'])
+    if change=='models':
+        settings=contract.document(store,new['scientific_scoring']['settings']);settings['model_routes']=['other']
+        ref=store.put(settings).model_dump(mode='json');new['scientific_scoring'].update(settings=ref,settings_sha256=ref['sha256'])
+    elif change=='worker':new['worker_policy']['dollar_limit_usd']=1
+    elif change=='retry':new['scientific_scoring']['runtime_controls']['max_provider_attempts']=10
+    elif change=='missing_timing':new['scientific_scoring']['runtime_controls'].pop('judging_deadline_policy')
+    else:value['preserve']['deadlines']=True
+    value['current_policy']=store.put(new).model_dump(mode='json');kwargs['current_policy_sha256']=value['current_policy']['sha256']
+    approve(store,value,kwargs)
+    with pytest.raises(ValueError):contract.verify(store,**kwargs)

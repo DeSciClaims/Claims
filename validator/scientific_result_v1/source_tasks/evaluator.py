@@ -247,7 +247,8 @@ class PaperEvaluator:
             inherited_corrections=[*prior.corrections,correction]
             if sum(c.kind in {"SOURCE_FRAME","SOURCE_TASK"} for c in inherited_corrections)>2:raise ValueError("Common correction limit exhausted")
             if prior.state=="FROZEN":key+=":authorized:"+sha(canonical(generation_authorization))
-        _,deadline=store.generation(key,sha(canonical(clock_core)),timeout=self.ops.generation_timeout_seconds)
+        from .timing import generation_deadline
+        deadline=generation_deadline(store,key,sha(canonical(clock_core)),timeout=self.ops.generation_timeout_seconds)
         self.ops.deadline=min(self.ops.deadline,deadline)
         source_ineligible=not any(t.eligible_content for t in source_frame.tiles) and not any(t.numerical for t in source_frame.tables)
         selected = samples(source_frame.tiles, secret, scope)

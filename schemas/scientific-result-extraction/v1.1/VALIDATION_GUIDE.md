@@ -1,3 +1,17 @@
+> **Owner-approved judging amendment, 4 December 2026:** a frozen runtime control
+> `judging_deadline_policy: unbounded_v1` removes the overall validator judging
+> deadline, including paper/submission queue waiting and source-review work.
+> Production model calls retain their 120-second timeout and two-attempt maximum.
+> Miner extraction limits, scientific criteria, models, scoring weights and the
+> advisory completion policy are unchanged. A full restart under the same round
+> ID rescores the baseline and every challenger from retained extraction bytes.
+> Original assessments remain archived; stage advancement is recomputed. An
+> explicit `claims_unbounded_judging_restart_v1` continuation preserves original
+> source captures and sampling commitments while declaring `deadlines: false`.
+> It must bind both the original sampling policy and the immediately preceding
+> policy. This supersedes the overall judging-clock requirements for that frozen
+> policy only; absent the override, historical clock rules remain in force.
+
 > **Owner-approved amendment, 3 December 2026:** scientific judging requires
 > the current baseline (incumbent when present) and scheduled challengers. A
 > separate unscored reference-miner output is no longer mandatory. Its absence

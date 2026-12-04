@@ -8,6 +8,32 @@ Competition evaluation uses the supplied paper as its reference. Worked examples
 help test the implementation; they are not gold extractions, and matching their
 numbers of fields, results or families earns no credit.
 
+## Judging time and assessment restarts
+
+An explicitly frozen `scientific_scoring.runtime_controls.judging_deadline_policy`
+of `unbounded_v1` removes the overall validator judging deadline. A package cannot
+lose judging time while waiting behind other packages. The legacy numeric paper
+clock remains effective only when this override is absent. Ordinary production
+model calls still have a 120-second timeout and at most two attempts; the shared
+request and submission concurrency limits remain in force. Miner extraction
+budgets and execution limits are separate and do not change.
+
+A full scoring restart begins at the first stage under a new rules revision of
+the **same round ID**. Original source bytes, parsed captures, committed sampling
+seeds and submitted extraction bytes are retained. All entries, including the
+baseline, receive fresh scientific scoring under the revised policy. Existing
+worker results are reused, and advancement is recomputed; only selected
+package/paper pairs without an actual saved execution need a new package run.
+Original scientific receipts and scores remain immutable historical evidence.
+
+The backend exposes archived score pages at
+`GET /public/competition/rounds/{round_id}/rules/amendments/{amendment_revision}/scores`.
+The revision in that path is the amendment **that archived** the assessment.
+Optional `stage`, `limit` and `offset` parameters select a page. The signed miner
+evaluation download, released after the round finishes, includes `historical_*`
+records for superseded scores, rules and full scientific evidence. Existing
+private worker logs remain available through the miner log endpoint.
+
 ## From a submitted package to a score
 
 1. **Check the package.** Code validates the extended v1.1 schema, identities,

@@ -183,10 +183,12 @@ class Operations:
         self.runtimes = runtimes
         self.tokenizers = tokenizers
         self.trace_dir = Path(trace_dir)
-        self.deadline = deadline
-        if type(generation_timeout_seconds) is not int or generation_timeout_seconds not in {1800,7200}:
+        from .timing import unbounded
+        self.unbounded_judging = unbounded(diagnostic_runtime_controls)
+        self.deadline = float('inf') if self.unbounded_judging else deadline
+        if not self.unbounded_judging and (type(generation_timeout_seconds) is not int or generation_timeout_seconds not in {1800,7200}):
             raise ValueError('Scientific deadline differs from an approved frozen policy')
-        self.generation_timeout_seconds=generation_timeout_seconds
+        self.generation_timeout_seconds=None if self.unbounded_judging else generation_timeout_seconds
         self.policy_hash = policy_hash
         from .proprietary_diagnostic import parallelism
         diagnostic_workers=parallelism(diagnostic_profiles or {})
