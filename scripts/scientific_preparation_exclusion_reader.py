@@ -21,7 +21,7 @@ def _validate(row,raw,record):
         !=(record['round_id'],row['stage'],row['paper_id'],record['configuration_sha256']) or
         receipt.get('source_sha256')!=row['source_sha256'] or receipt.get('applies_to_all_entrants') is not True or
         receipt.get('score_measured') is not False or receipt.get('execution_attempted') is not False or
-        receipt.get('reason') not in {'PREPARATION_DEADLINE_EXHAUSTED','EMPTY_FROZEN_SOURCE'}):
+        receipt.get('reason') not in {'PREPARATION_DEADLINE_EXHAUSTED','EMPTY_FROZEN_SOURCE','OWNER_APPROVED_SOURCE_FAILURE'}):
         raise ValueError('Preparation exclusion scope or disposition mismatch')
     if receipt['reason']=='EMPTY_FROZEN_SOURCE' and (row['source_sha256']!=EMPTY_PDF_SHA256 or receipt.get('preparation_clock') is not None):
         raise ValueError('Empty-source exclusion requires the frozen empty PDF and no fabricated clock')
@@ -29,6 +29,24 @@ def _validate(row,raw,record):
 
 def _validate_clock(store,receipt,record):
     if receipt['reason']=='EMPTY_FROZEN_SOURCE':return
+    if receipt['reason']=='OWNER_APPROVED_SOURCE_FAILURE':
+        ref=receipt['authorization'];raw=store.get_blob(ref['sha256'])
+        if (len(raw)!=ref['byte_length'] or hashlib.sha256(raw).hexdigest()!=ref['sha256'] or
+            store.head('preparation-disposition:'+record['round_id'])!=ref['sha256']):
+            raise ValueError('Preparation disposition authorization hash or head changed')
+        approval=json.loads(raw)
+        expected={'stage':receipt['stage'],'paper_id':receipt['paper_id'],'source_sha256':receipt['source_sha256']}
+        if (approval.get('kind')!='claims_owner_source_preparation_disposition_v1' or
+            approval.get('round_id')!=record['round_id'] or
+            approval.get('configuration_sha256')!=record['configuration_sha256'] or
+            approval.get('rules_revision')!=record.get('rules_revision') or
+            approval.get('applies_to_all_entrants') is not True or
+            approval.get('reason')!='OWNER_APPROVED_SOURCE_FAILURE' or
+            approval.get('actor_label')!=receipt.get('actor_label') or
+            receipt.get('preparation_clock') is not None or
+            approval.get('papers',[]).count(expected)!=1):
+            raise ValueError('Preparation disposition is outside the explicit owner approval')
+        return
     policy=record['configuration_sha256']
     configuration=record.get('rules_public',{}).get('configuration',{})
     continuation=configuration.get('scientific_scoring',{}).get('sampling_policy_continuation')

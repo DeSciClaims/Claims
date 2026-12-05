@@ -110,3 +110,25 @@ def test_empty_source_cannot_exclude_nonempty_pdf_or_invent_clock():
     with pytest.raises(ValueError,match='frozen empty PDF'):checked()
     value['source_sha256']=reader.EMPTY_PDF_SHA256;value['preparation_clock']={'sha256':'x'}
     with pytest.raises(ValueError,match='fabricated clock'):checked()
+
+
+def test_owner_disposition_requires_exact_current_authorization():
+    from types import SimpleNamespace
+    from validator.scientific_result_v1.source_tasks.store import canonical,sha
+    approval={'kind':'claims_owner_source_preparation_disposition_v1','round_id':'r',
+        'configuration_sha256':'c'*64,'rules_revision':4,'reason':'OWNER_APPROVED_SOURCE_FAILURE',
+        'actor_label':'owner','applies_to_all_entrants':True,
+        'papers':[{'stage':'screen','paper_id':'p','source_sha256':'s'*64}]}
+    raw=canonical(approval);digest=sha(raw)
+    receipt={**approval['papers'][0],'reason':approval['reason'],'actor_label':'owner',
+        'preparation_clock':None,'authorization':{'sha256':digest,'byte_length':len(raw)}}
+    record={'round_id':'r','configuration_sha256':'c'*64,'rules_revision':4}
+    store=SimpleNamespace(get_blob=lambda h:raw,head=lambda key:digest)
+    reader._validate_clock(store,receipt,record)
+    for field,value in [('paper_id','other'),('stage','final'),('source_sha256','x'*64),
+                        ('preparation_clock',{'sha256':'invented'}),('actor_label','other')]:
+        changed={**receipt,field:value}
+        with pytest.raises(ValueError):reader._validate_clock(store,changed,record)
+    with pytest.raises(ValueError):reader._validate_clock(store,receipt,{**record,'rules_revision':5})
+    store.head=lambda key:'x'*64
+    with pytest.raises(ValueError,match='head changed'):reader._validate_clock(store,receipt,record)
