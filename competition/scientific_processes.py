@@ -93,8 +93,13 @@ class ScientificPaperProcesses:
             log = self.directory/(request['request_id']+'.stderr.log')
             descriptor = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(descriptor, 'wb') as stderr:
+                # DSPy initializes a disk cache even though these LMs disable
+                # response caching. Keep its SQLite files process-local too.
+                cache=self.directory/'sdk-cache'/request['request_id']
+                cache.mkdir(parents=True,exist_ok=True,mode=0o700)
+                environment={**os.environ,'DSPY_CACHEDIR':str(cache)}
                 process = subprocess.Popen(self.command, stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE, stderr=stderr, close_fds=True)
+                    stdout=subprocess.PIPE, stderr=stderr, close_fds=True,env=environment)
                 self._event(request, event='started', pid=process.pid,
                             queue_seconds=started-queued)
                 # No new paper-level deadline. Native bounded model calls and

@@ -35,6 +35,8 @@ def test_fresh_interpreters_have_independent_io_loops_and_bounded_admission(tmp_
     with ThreadPoolExecutor(max_workers=4)as pool:
         results=list(pool.map(lambda paper:call(score,paper),['a','b','c','d']))
     assert len({r['pid']for r in results})==4
+    assert len({r['sdk_cache']for r in results})==4
+    assert all(Path(r['sdk_cache']).is_relative_to(score.directory)for r in results)
     assert all(r['pid']!=os.getpid()and r['loop_id'] for r in results)
     activity=[json.loads(line)for line in(tmp_path/'activity.jsonl').read_text().splitlines()]
     running=peak=0

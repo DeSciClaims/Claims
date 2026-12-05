@@ -36,7 +36,8 @@ with gate:
     event('provider-start')
     loop_id = run_bounded(inspect_loop, 2)
     event('provider-end')
-result = dict(status='scored', paper_id=request['paper_id'], pid=os.getpid(), loop_id=loop_id)
+result = dict(status='scored', paper_id=request['paper_id'], pid=os.getpid(), loop_id=loop_id,
+              sdk_cache=os.environ.get('DSPY_CACHEDIR'))
 if request['paper_id'].startswith('wire'):
     from neurons.competition_service import _warm_scientific_transport
     _warm_scientific_transport()
