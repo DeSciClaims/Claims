@@ -6,19 +6,20 @@ This folder holds the test of that question on [CT Open](https://ct-open.net), t
 
 ## Status
 
-**Draft plan (draft 3, 4 December 2026), not frozen. Nothing has been run.** The plan is published before any forecast is requested, so that the test cannot be shaped by its results. Its last section lists what changed since the first draft of 1 December.
+**Draft plan (draft 3, 5 December 2026), not frozen. Nothing has been run.** The plan is published before any forecast is requested, so that the test cannot be shaped by its results. It says how the freeze is timestamped so that this can be verified, and lists what changed since the first draft of 1 December.
 
 ## Contents
 
 | File | What it is |
 |---|---|
-| `ANALYSIS_PLAN.md` | The analysis plan: hypotheses, sample, forecaster, arms, paper set and card rules, contamination and no-search checks, measures, power, stopping rules, and what we will report for each outcome |
+| `ANALYSIS_PLAN.md` | The analysis plan: background and data, hypotheses, sample, forecaster, arms, paper set and card stack, contamination and no-search checks, measures, power, stopping rules, how the freeze is verified, and what we will report for each outcome |
+| `sample_questions.csv` | The 1,805 CT Open questions we forecast, one row each, with the trial's registry number, the question type, the first public result date and one column per model. No answers. Derived from the CT Open datasets (CC BY 4.0, Wang et al. 2026) |
 
 ## Still to come
 
-- The frozen version of the plan, with hashes of the sample file, the paper list, the prompts and the code
+- The frozen version of the plan, with the freeze manifest (hashes of the question list, the paper list, the cards, the prompts and the code) and its timestamps
 - The forecasting harness and the analysis script
 - The counting and power scripts behind the numbers in the plan
 - Run logs and results
 
-How the papers behind the cards were selected is not published before the results. The list itself is fixed by hash before any run.
+How the papers behind the cards were selected, and how cards are built from them, is not published. The paper list and the cards are fixed by hash before any run.
