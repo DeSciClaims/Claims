@@ -15,7 +15,8 @@ from .publication import canonical_sha256
 
 KIND='claims_scientific_operational_runtime_v1'
 COMPETITION_FILES={'operational_runtime.py','execution_policy.py','scientific_factory.py',
-    'shared_request_gate.py','pilot_controller_factory.py','worker_service.py'}
+    'shared_request_gate.py','pilot_controller_factory.py','worker_service.py',
+    'weekly_automation.py','controller_inputs.py','scientific_processes.py','scientific_process_worker.py'}
 SCIENTIFIC_FILES={'source_tasks/operations.py','source_tasks/remote.py',
     'source_tasks/local_journal.py','source_tasks/local_runtime_controls.py',
     'source_tasks/evidence_transport.py','source_tasks/technical_recovery.py'}
@@ -41,12 +42,15 @@ def _read(path,digest):
     if set(value)!=required or value['kind']!=KIND:
         raise ValueError('Invalid operational runtime record')
     controls=value['runtime_settings']
-    if (set(controls)!={'scoring_max_workers','max_submissions_per_paper','shared_max_llm_requests'}
+    required_controls={'scoring_max_workers','max_submissions_per_paper','shared_max_llm_requests'}
+    if (not required_controls<=set(controls) or set(controls)-required_controls-{'scoring_processes'}
         or any(type(n) is not int for n in controls.values())
         or not 1<=controls['scoring_max_workers']<=30
         or not 1<=controls['max_submissions_per_paper']<=12
         or not 1<=controls['shared_max_llm_requests']<=1000):
         raise ValueError('Operational runtime changed fields outside scheduling')
+    if 'scoring_processes' in controls and not 1<=controls['scoring_processes']<=min(8,controls['scoring_max_workers']):
+        raise ValueError('Scientific process count exceeds paper scheduling capacity')
     for field in ['configuration_sha256','before_implementation_digest','after_implementation_digest']:
         d=value[field]
         if not isinstance(d,str) or len(d)!=64 or any(c not in '0123456789abcdef' for c in d):

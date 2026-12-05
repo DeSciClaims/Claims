@@ -114,6 +114,13 @@ def _score_active_stage(
             ready.append(paper_id)
 
     def score(paper_id):
+        process_scorer = getattr(inputs, 'process_paper_scorer', None)
+        if callable(process_scorer):
+            if getattr(inputs.evaluation, 'configuration', {}).get('scientific_scoring', {}).get('protocol_id') != 'claims-source-task-v1':
+                raise ValueError('Process judging requires the scientific protocol')
+            return process_scorer(round_id=round_id, stage=stage, paper_id=paper_id,
+                expected_configuration_sha256=inputs.evaluation.configuration_sha256,
+                expected_rules_revision=inputs.rules_revision)
         try:
             bronze_artifact = inputs.bronze_for_paper(stage, paper_id)
         except (KeyError, ValueError, RuntimeError) as exc:
