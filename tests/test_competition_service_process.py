@@ -39,6 +39,53 @@ def test_slow_scoring_does_not_block_intake_or_recurrence(monkeypatch,tmp_path):
     assert len(intakes)==len(ticks)==3
 
 
+def test_controller_stop_waits_for_evaluation_and_nested_sdk_work(monkeypatch, tmp_path):
+    import json
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    module = ModuleType('competition.fake_drain_factory')
+    module.create_controller_inputs = lambda *_: None
+    module.create_intake_inputs = lambda *_: None
+    module.prepare_evaluation = lambda *_: None
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    monkeypatch.setenv('CLAIMS_COMPETITION_CONTROLLER_TOKEN', 'private-token')
+    monkeypatch.setattr(competition_service, 'CompetitionBackend', lambda **_: object())
+    monkeypatch.setattr('competition.pilot_recurrence_factory.create_round_scheduler',
+                        lambda *a, **kw: SimpleNamespace(tick=lambda: None))
+    monkeypatch.setattr(competition_service, 'run_intake_cycle', lambda **kw: [])
+    started = threading.Event()
+    released = threading.Event()
+    completed = threading.Event()
+
+    def evaluate(**kwargs):
+        started.set()
+        assert released.wait(2)
+        # LiteLLM dispatches work to an executor after evaluation has started.
+        # main must still be alive when this submission happens.
+        with ThreadPoolExecutor(max_workers=1) as sdk:
+            assert sdk.submit(lambda: 'response').result() == 'response'
+        completed.set()
+        return []
+
+    def interrupt(_):
+        assert started.wait(1)
+        threading.Timer(0.05, released.set).start()
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(competition_service, 'run_controller_cycle', evaluate)
+    monkeypatch.setattr(competition_service.time, 'sleep', interrupt)
+    profile = tmp_path/'recurrence.json'
+    profile.write_text(json.dumps({'independent_intake': True}))
+    try:
+        assert competition_service.main(['--role', 'controller', '--network', 'testnet',
+            '--backend-url', 'https://backend.example', '--factory-module', module.__name__,
+            '--recurrence-config', str(profile)]) == 0
+        assert completed.is_set()
+    finally:
+        released.set()
+
+
 def test_controller_cli_runs_one_cycle_without_exposing_private_data(monkeypatch, capsys):
     module = ModuleType("competition.fake_service_factory")
     module.create_controller_inputs = lambda row, backend: SimpleNamespace(

@@ -27,6 +27,19 @@ def _factory(module_name: str) -> Any:
     return importlib.import_module(module_name)
 
 
+def _drain_evaluation(pool: ThreadPoolExecutor | None) -> int:
+    """Keep Python and SDK executors alive until the active cycle finishes.
+
+    Returning from main first starts Python's global executor shutdown. An
+    evaluation still running in the background can then no longer submit its
+    async SDK work, turning a service stop into failed scientific checks.
+    """
+    if pool is not None:
+        print(json.dumps({"status": "draining_active_evaluation"}), flush=True)
+        pool.shutdown(wait=True, cancel_futures=True)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--role", choices=("controller", "bronze", "worker", "handoff", "production"), required=True)
@@ -181,7 +194,7 @@ def main(argv: list[str] | None = None) -> int:
                     print(json.dumps(result, sort_keys=True), flush=True)
             failed = any(row["status"] == "error" for row in results)
         except KeyboardInterrupt:
-            return 0
+            return _drain_evaluation(evaluation_pool)
         except Exception as exc:
             print(json.dumps({"status": "poll_error", "error_type": type(exc).__name__}),
                   file=sys.stderr, flush=True)
@@ -194,7 +207,7 @@ def main(argv: list[str] | None = None) -> int:
                 row["status"] == "job_processed" for row in results
             ) else args.poll_seconds)
         except KeyboardInterrupt:
-            return 0
+            return _drain_evaluation(evaluation_pool)
 
 
 if __name__ == "__main__":
