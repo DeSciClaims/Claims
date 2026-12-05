@@ -22,6 +22,22 @@ reads are authoritative snapshots; mutable dispatch ownership still uses the
 original CAS protocol. Identical local evidence bytes avoid repeated fsyncs,
 with hash/collision verification retained.
 
+An explicitly approved technical recovery is separate from a concurrency update.
+Pin `CLAIMS_SCIENTIFIC_TECHNICAL_RECOVERY_FILE` and its `..._SHA256`, and publish
+the record at `technical-recovery:<round_id>`. It lists exact failed request hashes
+and paper scopes. Recovery adds authorization metadata to internal request
+identities; the model-facing instructions, evidence and schema remain identical.
+Successful requests and case caches are reused. Only failed cases depending on
+an authorized request receive separate recovery cache heads. Original attempts
+and receipts remain immutable; each recovery request retains its two-attempt cap.
+Resume only the affected HOLD receipts through the normal paper-head API, which
+archives their earlier scores before rebuilding their projections. Other papers
+and extraction jobs remain unchanged.
+
+On SIGINT, the controller waits for its active evaluation cycle before returning
+from `main`. Returning earlier lets Python shut down the executor needed by
+ongoing SDK calls and can create validator failures during a service stop.
+
 ## Independent submission intake
 
 With `independent_intake: true`, recurring rounds open on the calendar while a

@@ -303,7 +303,8 @@ class Operations:
         }
         if self.harness:request['harness']=self.harness
         if role in self.diagnostic_profiles:request['diagnostic_model_policy']=self.diagnostic_profiles[role]
-        return request
+        from .technical_recovery import annotate
+        return annotate(request, getattr(self, 'technical_recovery', None), self.store)
 
     def request_tokens(self, request, *, feedback=None):
         if self.harness:
@@ -562,11 +563,13 @@ class Operations:
         from dataclasses import is_dataclass, replace
         runtimes={role:runtime.scoped() if callable(getattr(runtime,'scoped',None)) else replace(runtime,usage=[]) if is_dataclass(runtime) else runtime
                   for role,runtime in self.runtimes.items()}
-        return Operations(store=self.store,routes=self.routes,runtimes=runtimes,tokenizers=self.tokenizers,
+        result=Operations(store=self.store,routes=self.routes,runtimes=runtimes,tokenizers=self.tokenizers,
             trace_dir=self.trace_dir,deadline=self.deadline,policy_hash=self.policy_hash,gate=self.gate,offline=self.offline,
             generation_timeout_seconds=self.generation_timeout_seconds,harness=self.harness,diagnostic_profiles=self.diagnostic_profiles,
             failure_tolerance_policy=self.failure_tolerance_policy,diagnostic_runtime_controls=self.diagnostic_runtime_controls,
             budgeted_profile=self.budgeted_profile,budgeted_context=self.budgeted_context)
+        result.technical_recovery=getattr(self,'technical_recovery',None)
+        return result
 
 
 def retained_usage(store, run_refs):

@@ -1,0 +1,144 @@
+"""Owner-pinned recovery of exact failed requests; original evidence is immutable.
+
+Only internal request metadata changes. DSPy's instructions, payload, route and
+wire schema remain identical. Successful case caches retain their original IDs.
+Failed case caches that depend on an authorized request use a separate head.
+"""
+from functools import lru_cache
+import hashlib
+import json
+import os
+from pathlib import Path
+import stat
+
+from .remote import RemoteStore
+from .store import canonical, sha
+
+KIND = 'claims_scientific_technical_recovery_v1'
+
+
+def digest(value):
+    return isinstance(value, str) and len(value) == 64 and all(c in '0123456789abcdef' for c in value)
+
+
+@lru_cache(maxsize=2)
+def _read(path, expected):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_mode & 0o022
+                or info.st_uid not in {0, os.geteuid()} or info.st_size > 1_000_000):
+            raise ValueError('Unsafe technical recovery record')
+        with os.fdopen(os.dup(fd), 'rb') as stream:
+            raw = stream.read()
+    finally:
+        os.close(fd)
+    if not digest(expected) or hashlib.sha256(raw).hexdigest() != expected:
+        raise ValueError('Technical recovery hash mismatch')
+    record = json.loads(raw)
+    required = {'kind', 'round_id', 'configuration_sha256', 'rules_revision',
+        'approved_by', 'approved_at', 'reason', 'incident_metadata_sha256',
+        'request_keys', 'papers'}
+    if set(record) != required or record['kind'] != KIND:
+        raise ValueError('Invalid technical recovery record')
+    keys = record['request_keys']
+    if (not isinstance(keys, list) or not keys or len(keys) != len(set(keys))
+            or any(not digest(k) for k in keys)
+            or not digest(record['configuration_sha256'])
+            or not digest(record['incident_metadata_sha256'])):
+        raise ValueError('Invalid technical recovery request scope')
+    scopes = set()
+    for paper in record['papers']:
+        if (set(paper) != {'stage', 'paper_id', 'predecessor_receipt_sha256'}
+                or paper['stage'] not in {'prescreen', 'screen', 'final'}
+                or not isinstance(paper['paper_id'], str) or not paper['paper_id']
+                or (paper['predecessor_receipt_sha256'] is not None
+                    and not digest(paper['predecessor_receipt_sha256']))):
+            raise ValueError('Invalid technical recovery paper scope')
+        scope = (paper['stage'], paper['paper_id'])
+        if scope in scopes:
+            raise ValueError('Duplicate technical recovery paper')
+        scopes.add(scope)
+    if not scopes or not record['approved_by']:
+        raise ValueError('Technical recovery requires owner approval and papers')
+    return {**record, 'authorization_sha256': expected,
+            'authorized_requests': frozenset(keys), 'paper_scopes': frozenset(scopes)}
+
+
+def active(record):
+    path = os.environ.get('CLAIMS_SCIENTIFIC_TECHNICAL_RECOVERY_FILE')
+    expected = os.environ.get('CLAIMS_SCIENTIFIC_TECHNICAL_RECOVERY_SHA256')
+    if not path and not expected:
+        return None
+    if not path or not expected:
+        raise ValueError('Technical recovery requires a pinned file and hash')
+    value = _read(Path(path), expected)
+    if value['round_id'] != record['round_id']:
+        return None
+    if (value['configuration_sha256'], value['rules_revision']) != (
+            record['configuration_sha256'], record.get('rules_revision', 1)):
+        raise ValueError('Technical recovery belongs to another round policy')
+    return value
+
+
+def annotate(request, recovery, store=None):
+    if recovery is None:
+        return request
+    original = sha(canonical(request))
+    if original not in recovery['authorized_requests']:
+        return request
+    if store is not None:
+        previous = store.head('model-operation:' + original)
+        if previous is None:
+            raise ValueError('Recovery request has no original attempt ledger')
+        attempts = json.loads(store.get_blob(previous))['attempts']
+        if any(a['response'] is not None and a['error'] is None for a in attempts):
+            return request  # A late successful completion always wins over recovery.
+    return {**request, 'technical_recovery': {
+        'authorization_sha256': recovery['authorization_sha256'],
+        'original_request_sha256': original}}
+
+
+class TechnicalRecoveryStore(RemoteStore):
+    def __init__(self, original, recovery):
+        self.__dict__.update(original.__dict__)
+        self.recovery = recovery
+        self._case_names = {}
+
+    def _case_name(self, key):
+        if not key.startswith('budgeted-case:'):
+            return key
+        if key not in self._case_names:
+            previous = super().head(key)
+            redirect = False
+            if previous is not None:
+                saved = json.loads(self.get_blob(previous))
+                if saved.get('error') is not None:
+                    for ref in saved['run_refs']:
+                        run = json.loads(self.get_blob(ref['sha256']))
+                        if run['run_id'].rsplit(':', 1)[0] in self.recovery['authorized_requests']:
+                            redirect = True
+                            break
+            self._case_names[key] = ('technical-recovery:' + self.recovery['authorization_sha256'] + ':' + key
+                                     if redirect else key)
+        return self._case_names[key]
+
+    def head(self, key):
+        return super().head(self._case_name(key))
+
+    def heads(self, keys):
+        mapping = {key: self._case_name(key) for key in keys}
+        found = super().heads(list(dict.fromkeys(mapping.values())))
+        return {key: found[target] for key, target in mapping.items()}
+
+    def advance(self, key, parent, child):
+        return super().advance(self._case_name(key), parent, child)
+
+
+def apply(store, record):
+    recovery = active(record)
+    if recovery is None:
+        return store, None
+    if store.head('technical-recovery:' + record['round_id']) != recovery['authorization_sha256']:
+        raise ValueError('Technical recovery authorization is not published')
+    return TechnicalRecoveryStore(store, recovery), recovery

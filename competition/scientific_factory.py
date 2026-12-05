@@ -80,6 +80,8 @@ def create_scientific_policy(row,backend,configuration):
         if getattr(settings,field)!=expected and not (
             field=='implementation_digest' and implementation_matches(row,getattr(settings,field),expected)):
             raise ValueError('Scientific runtime differs from frozen '+field)
+    from validator.scientific_result_v1.source_tasks.technical_recovery import apply
+    store,technical_recovery=apply(store,row)
     public_policy=row.get('rules_public',{}).get('policy',{})
     if public_policy.get('validation_protocol')!='claims-source-task-v1' or public_policy.get('winner_selection')!='silver_tiebreak':
         raise ValueError('Scientific round rules must freeze protocol dispatch and Silver-only selection')
@@ -181,11 +183,14 @@ def create_scientific_policy(row,backend,configuration):
             budget=RecoveryBudget(_root()/'budgets'/(sha(canonical([round_id,policy_hash]))+'.sqlite3'),
                 limit_usd=budget_policy['limit_usd'],reserve_usd=budget_policy['per_request_reserve_usd'])
             runtimes={role:BudgetedRuntime(runtime,budget) for role,runtime in runtimes.items()}
-        return Operations(store=store,routes=routes,runtimes=runtimes,tokenizers={r:tokenizer for r in routes},
+        ops=Operations(store=store,routes=routes,runtimes=runtimes,tokenizers={r:tokenizer for r in routes},
             trace_dir=_root()/'traces'/sha(canonical([round_id,stage,paper_id])),deadline=time.time()+settings.sealed_evaluation_timeout_seconds,policy_hash=policy_hash,
             generation_timeout_seconds=settings.sealed_evaluation_timeout_seconds,
             failure_tolerance_policy=continuation_policy('4/5') if first_round_scoring is not None else None,
             diagnostic_runtime_controls=controls,gate=request_gate,budgeted_profile=optimized)
+        if technical_recovery is not None and (stage,paper_id) in technical_recovery['paper_scopes']:
+            ops.technical_recovery=technical_recovery
+        return ops
     continuation=spec.get('sampling_policy_continuation')
     if continuation is not None:
         from validator.scientific_result_v1.source_tasks.seed_continuation import equivalent_settings
