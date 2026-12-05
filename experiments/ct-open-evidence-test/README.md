@@ -6,7 +6,7 @@ This folder holds the test of that question on [CT Open](https://ct-open.net), t
 
 ## Status
 
-**Draft plan (draft 3, 5 December 2026), not frozen. Nothing has been run.** The plan is published before any forecast is requested, so that the test cannot be shaped by its results. It says how the freeze is timestamped so that this can be verified, and lists what changed since the first draft of 1 December.
+**Draft plan (draft 3, 6 December 2026), not frozen. Nothing has been run.** The plan is published before any forecast is requested, so that the test cannot be shaped by its results. It says how the freeze is timestamped so that this can be verified, and lists what changed since the first draft of 1 December.
 
 ## Contents
 

@@ -1,6 +1,6 @@
 # Does structured evidence improve forecasts of clinical trial results? Analysis plan
 
-**Status: draft 3 (5 December 2026). Not frozen. No forecast has been requested from any model. The plan becomes binding at the freeze described in section 11, once the open items in section 14 are settled.**
+**Status: draft 3 (6 December 2026). Not frozen. No forecast has been requested from any model. The plan becomes binding at the freeze described in section 11, once the open items in section 14 are settled.**
 
 **In one paragraph.** One confirmatory question, fixed before any scored forecast: does a stack of Claims paper cards with strength columns improve GPT-5.1's forecasts of clinical trial results it cannot know, across all three question types of the CT Open benchmark? Pass means a positive difference in combined ROC AUC at two-sided p < 0.05 on 667 trials, tested once on five runs of the two main arms. Only then is GPT-5.4 tested, on 389 trials. Gemini 3.1 Pro is the replication. Further arms run once and separate the effect of strength columns, of pre-clinical evidence, of database evidence and of full text. The papers behind the cards are fixed by hash before any run. How they were selected, and how cards are built from them, is not published.
 
@@ -102,14 +102,14 @@ All benchmark data come from CT Open, whose datasets are released under CC BY 4.
 4. **No results of the trial itself.** Papers that carry one of the trial's registry numbers, name its acronym, are listed by the registry as its results, or match its drug, condition and enrolment are removed by code. Before the freeze, one model call per selected paper reads the paper's card and the registry entry, never the outcome, and may only remove. For papers on the trial's own drug the check is stricter: a paper is removed when the trial's registry number or acronym appears anywhere in its record, and the model call compares design, condition, arms and enrolment with the registry entry and removes when in doubt.
 5. **What a card is.** One card per selected paper: a short structured summary drawn from the paper's Claims record. It says how the study was done, who was compared and what came out, with the numbers the paper prints. Results on the trial's own endpoint come first. Cards appear in the rank order of their paper until the stack is full.
 6. **Where cards come from.** The record of each paper comes from the extraction pipeline that won the Claims competition round of 25 November 2026, run on the paper's full text. The procedure that turns a record into a card is fixed, with its code and prompts, by hash before any forecast. It is not published. Papers processed after the freeze do not enter.
-7. **Size of the stack.** Provisionally 12,000 tokens of cards per trial. This figure is not yet measured against real cards; section 14 says how it is set.
+7. **Size of the stack.** Provisionally 12,000 tokens of cards per trial. Real cards turned out much longer than first assumed, so how the forecaster reads the evidence is open (section 14).
 8. **Human against pre-clinical.** Arms T, DT, S, D and G hold papers on people only. Papers on animals or cells enter arms P and PD only.
 9. **What stays out.** Registry-posted results of earlier trials are not in the stack, so that a gain can be credited to Claims data. They remain in the registry model of the combined forecast (section 8).
 10. **Strength columns,** computed by code and never by the forecaster. Arm S shows the cards without them:
     - the method of the study and its rank for causal inference, 1 to 5: randomised experiments; quasi-causal designs such as instrumental variables and difference-in-differences; regression designs; simple correlations and co-occurrence; single observations such as case studies;
     - directness: whether the system and population studied match the trial's;
     - sample size;
-    - the replication probability, for every result with a p-value or a test statistic: how likely a repeat of the same size is significant in the same direction, by the method of van Zwet and Goodman (2022). The method was fitted to randomised trials in Cochrane reviews, so the value is marked as approximate when the result is not a randomised comparison in people;
+    - the replication probability, for every result with a p-value or a test statistic: how likely a repeat of the same size is significant in the same direction, by the method of van Zwet and Goodman (2022). The method was fitted to randomised trials in Cochrane reviews, so the value is marked as approximate when the result is not a randomised comparison in people. A second number from the same model gives the probability that the direction of the result is right;
     - assurance at the target trial's planned enrolment, for results on the same endpoint.
 11. **Check of the method labels, on existing labels.** Before the freeze the method labels must agree in at least 90% of cases with labels that already exist for papers in the frozen set:
     - randomised or not: the allocation field of the registry, for selected papers that PubMed links to a registered study;
@@ -159,7 +159,7 @@ Simulation of the test on the Superiority questions alone, with five runs per ar
 
 ## 11. Freeze and how it can be verified
 
-The freeze has no fixed date. It happens when the open items of section 14 are settled and the steps of section 12 are done.
+The freeze has no fixed date. It happens when the open items of section 14 are settled and the steps of section 12 are done. How the freeze is verified is itself not settled yet: the steps below are the current proposal, and the final procedure is fixed before the first scored call.
 
 1. **Freeze manifest.** One file lists the SHA-256 hash of every frozen item: this plan, the list of questions, the paper list with its ranks, the card files, the prompts, the control questions, the harness and the analysis script. Public items are in this folder at a tagged commit. Items that are not published appear in the manifest by hash.
 2. **Independent timestamps, before the first scored call.** A commit date can be set by whoever commits, so the repository alone is weak evidence. The manifest is therefore timestamped by parties we do not control: a proof from [OpenTimestamps](https://opentimestamps.org), which anchors the manifest's hash in the Bitcoin blockchain and can be checked by anyone, and a registration of the plan and the manifest at a public registry for study plans ([OSF](https://osf.io/registries)), which is dated and cannot be edited afterwards.
@@ -192,12 +192,12 @@ S1 is reported with the token counts of both arms. S4 and S5 are reported as the
 
 ## 14. Open before the freeze
 
-1. **Size of the stack.** The provisional 12,000 tokens is set from card sizes measured on the development trials. Also open: whether the stack is counted in tokens or in papers. Strength columns make a card longer, so a stack counted in tokens would hold fewer papers in arm D than in arm S. The aim is that both arms show the same papers.
+1. **How the forecaster reads the evidence.** A full card is far longer than the 200 tokens first assumed, so a fixed stack would hold only a few papers. Two ways are open: a stack of shortened cards of a fixed number of papers, or a store with three levels (one line per paper, a card summary, the full card) from which the model chooses what to read in depth, in fixed steps and within a fixed budget. In either case arms S and D reach the same papers, and the forecaster reaches only papers that passed the date rule and the own-result check of section 7.
 2. **Which results of a paper a trial's card shows.** The rule is fixed before the freeze and is the same in every card arm.
 3. **Meta-research papers.** About 80 open papers on how well different kinds of evidence predict trial outcomes are processed like every other paper. No trial's selection picks them, so how they reach the forecaster is open: as cards, as one block of general rules that is the same for every trial, or not at all.
-4. **A second probability,** that the direction of a result is right, as a further strength column.
-5. **An exploratory arm with tools** over Claims records and cards, on the 115 Summer 2026 trials. If run, it is labelled exploratory. The no-search checks of section 5 apply to every other arm.
-6. **Timestamp services** for the freeze: section 11 names the two we plan to use. This can still change before the freeze.
+4. **An exploratory arm with tools** over Claims records and cards, on the 115 Summer 2026 trials. If run, it is labelled exploratory. The no-search checks of section 5 apply to every other arm.
+5. **How the freeze is verified** (section 11).
+6. **Papers without an open full text.** About a quarter of the selected papers have none and are not processed. Open: whether the title and abstract of the highest-ranked of them are processed in the same way, with their cards marked as based on the abstract only.
 
 ## Not covered here
 
@@ -225,7 +225,7 @@ The counting and power scripts, the forecasting harness, the analysis script, th
 | Ten arms, eight secondary contrasts | Eight arms, six contrasts; the two arms dropped were cards from title and abstract alone, and a separate arm for papers an earlier selection had set aside |
 | Five runs in every arm | Five runs of arms R and D, which decide H1 in one test; one run of every other arm |
 | T and DT on all trials | T and DT on a random subset of 150 trials |
-| Replication probability for randomised comparisons only | For every result with a test, marked approximate outside randomised comparisons in people |
+| Replication probability for randomised comparisons only | For every result with a test, marked approximate outside randomised comparisons in people; a second number for the direction of the result |
 | At most 50 cases of the method labels read by a person | At most 30 |
 | Contamination checked by the recall answer and the margin | A masked identifier probe added |
 | "No tools" as a setting | Four checks that no model searched the web |
