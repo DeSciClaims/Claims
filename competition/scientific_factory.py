@@ -74,8 +74,12 @@ def create_scientific_policy(row,backend,configuration):
     if execution.get('budgeted_validation')!=optimized:
         raise ValueError('Optimized validation differs from frozen execution policy')
     from validator.scientific_result_v1.source_tasks.identity import runtime_descriptor
+    from .operational_runtime import active,implementation_matches
+    tuning=active(row)
     for field,expected in runtime_descriptor().items():
-        if getattr(settings,field)!=expected:raise ValueError('Scientific runtime differs from frozen '+field)
+        if getattr(settings,field)!=expected and not (
+            field=='implementation_digest' and implementation_matches(row,getattr(settings,field),expected)):
+            raise ValueError('Scientific runtime differs from frozen '+field)
     public_policy=row.get('rules_public',{}).get('policy',{})
     if public_policy.get('validation_protocol')!='claims-source-task-v1' or public_policy.get('winner_selection')!='silver_tiebreak':
         raise ValueError('Scientific round rules must freeze protocol dispatch and Silver-only selection')
@@ -116,6 +120,10 @@ def create_scientific_policy(row,backend,configuration):
             failures=activation_failures(signed,truth_corpus_required=False)
             if failures:raise ValueError('Scientific production qualification incomplete: '+', '.join(failures))
     controls=spec.get('runtime_controls')
+    if tuning is not None:
+        if store.head('operational-runtime:'+row['round_id'])!=os.environ['CLAIMS_SCIENTIFIC_OPERATIONAL_RUNTIME_SHA256']:
+            raise ValueError('Operational deployment record is not published')
+        controls={**controls,**{k:v for k,v in tuning['runtime_settings'].items() if k!='scoring_max_workers'}}
     request_gate=None
     if controls is not None:
         from validator.scientific_result_v1.source_tasks.local_runtime_controls import validate
@@ -125,7 +133,9 @@ def create_scientific_policy(row,backend,configuration):
         if first_round_scoring is None:raise ValueError('Explicit runtime controls require a round-bound failure-tolerant scoring policy')
         from .shared_request_gate import SharedRequestGate
         request_gate=_REQUEST_GATES.setdefault((str(_root()),row['configuration_sha256']),
-            SharedRequestGate(_root()/'llm-request-slots',controls['shared_max_llm_requests']))
+            SharedRequestGate(_root()/('llm-request-slots' if tuning is None else
+                'llm-request-slots-operational-'+os.environ['CLAIMS_SCIENTIFIC_OPERATIONAL_RUNTIME_SHA256']),
+                controls['shared_max_llm_requests']))
     tokenizer=BudgetTokenizer();routes={r.role:r for r in settings.model_routes}
     params={role:store.load(route.provider_parameters,ProviderParameters) for role,route in routes.items()}
     preferences={}

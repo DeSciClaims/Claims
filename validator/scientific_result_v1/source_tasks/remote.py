@@ -133,6 +133,20 @@ class RemoteStore(Store):
         response=evidence_request(self.backend,'GET','/internal/competition/scientific/heads/'+quote(key,safe=''))
         return response['sha256']
 
+    def heads(self, keys):
+        """Read one authoritative snapshot per bounded batch; never cache CAS heads."""
+        keys=list(dict.fromkeys(keys));result={}
+        for start in range(0,len(keys),256):
+            chunk=keys[start:start+256]
+            response=evidence_request(self.backend,'POST',
+                '/internal/competition/scientific/head-batches',{'keys':chunk})
+            if (not isinstance(response,dict) or set(response)!=set(chunk)
+                or any(v is not None and (not isinstance(v,str) or len(v)!=64
+                    or any(c not in '0123456789abcdef' for c in v)) for v in response.values())):
+                raise ValueError('Incomplete or invalid scientific head batch')
+            result.update(response)
+        return result
+
     def advance(self,key,parent,child):
         self.get_blob(child)
         try:

@@ -45,3 +45,9 @@ def test_crashed_process_releases_slot(tmp_path):
 def test_gate_rejects_conflicting_limit(tmp_path):
     SharedRequestGate(tmp_path,2)
     with pytest.raises(ValueError,match='different frozen limit'):SharedRequestGate(tmp_path,3)
+
+
+def test_owner_ceiling_1000_keeps_hard_upper_bound(tmp_path):
+    gate=SharedRequestGate(tmp_path,1000)
+    with gate:pass
+    with pytest.raises(ValueError,match='1000'):SharedRequestGate(tmp_path/'bad',1001)

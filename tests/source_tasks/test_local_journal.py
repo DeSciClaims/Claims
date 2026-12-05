@@ -135,3 +135,52 @@ def test_remote_source_cache_never_opens_sqlite_or_uploads_pdf(tmp_path, monkeyp
     monkeypatch.setattr(store, '_binary', lambda *_: pytest.fail('Do not relay PDF through backend'))
     ref = store.put_existing_source('round', 'paper', raw)
     assert store.read(ref) == raw
+
+
+def test_identical_durable_blob_does_not_fsync_again(tmp_path,monkeypatch):
+    journal=LocalJournal(tmp_path)
+    ref=journal.put({'paid':'response'})
+    monkeypatch.setattr('os.fsync',lambda *_:pytest.fail('Duplicate evidence must not fsync'))
+    assert journal.put({'paid':'response'})==ref
+    assert journal.read(ref)==b'{"paid":"response"}'
+
+
+def test_remote_head_batches_are_bounded_complete_and_fresh(tmp_path,monkeypatch):
+    import validator.scientific_result_v1.source_tasks.remote as remote
+    calls=[];version=['a'*64]
+    def fetch(backend,method,path,payload):
+        assert method=='POST' and path.endswith('/head-batches')
+        calls.append(payload['keys'])
+        return {key:version[0] if key!='absent' else None for key in payload['keys']}
+    monkeypatch.setattr(remote,'evidence_request',fetch)
+    store=RemoteStore(tmp_path,SimpleNamespace())
+    keys=[f'provider-usage:{i}' for i in range(600)]+['absent']
+    values=store.heads(keys+keys)
+    assert len(calls)==3 and max(map(len,calls))==256 and len(values)==601
+    assert values['absent'] is None
+    version[0]='b'*64
+    assert store.heads(['model-operation:mutable'])['model-operation:mutable']=='b'*64
+    monkeypatch.setattr(remote,'evidence_request',lambda *_:{})
+    with pytest.raises(ValueError,match='Incomplete'):store.heads(['one'])
+
+
+def test_batched_retained_usage_is_identical_and_checks_binding(tmp_path,monkeypatch):
+    from tests.source_tasks.test_docling_frame import fixture
+    from validator.scientific_result_v1.source_tasks.docling_frame import EligibilityResponse
+    from validator.scientific_result_v1.source_tasks.operations import retained_usage
+    _,store,ops=fixture(tmp_path,monkeypatch)
+    # The fixture returns (packet,frame,operations); use its actual evidence store.
+    store=ops.store
+    ops.request('SOURCE_READER','source_eligibility',{'tiles':[{'tile_id':'one'}]},EligibilityResponse)
+    refs=ops.run_refs+ops.run_refs
+    original=retained_usage(store,refs)
+    reads=[]
+    def heads(keys):
+        reads.append(keys)
+        return {key:store.head(key) for key in keys}
+    store.heads=heads
+    assert retained_usage(store,refs)==original
+    assert len(reads)==1 and len(reads[0])==1 and len(original)==1
+    ref=store.put({'run_id':'another'})
+    store.heads=lambda keys:{key:ref.sha256 for key in keys}
+    with pytest.raises(ValueError,match='another judge'):retained_usage(store,refs)

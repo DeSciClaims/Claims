@@ -22,7 +22,11 @@ def execution_policy(record: Mapping[str, Any]) -> ExecutionPolicy:
         or raw["schema_version"] != "claims_competition_execution_v1"
         or any(type(raw[key]) is not int or raw[key] < 1 for key in fields)):
         raise ValueError("competition execution needs positive integer concurrency limits")
-    return ExecutionPolicy(**{key: raw[key] for key in fields})
+    values={key:raw[key] for key in fields}
+    from .operational_runtime import active
+    tuning=active(record)
+    if tuning is not None:values['scoring_max_workers']=tuning['runtime_settings']['scoring_max_workers']
+    return ExecutionPolicy(**values)
 
 
 def pipelined_execution(record: Mapping[str, Any]) -> bool:

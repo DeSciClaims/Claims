@@ -60,7 +60,7 @@ def test_source_preparation_prioritizes_active_stage_and_isolates_duplicate_pdf_
     wrapper=SimpleNamespace(head=store.head,generation=store.generation,
         put_existing_source=lambda r,p,raw:store.put_named(p+'.pdf',raw,'application/pdf'))
     policy=SimpleNamespace(evaluate_pool=SimpleNamespace(store=wrapper,
-        operations_for_paper=lambda *a:SimpleNamespace(deadline=0)))
+        operations_for_paper=lambda *a:SimpleNamespace(deadline=0,unbounded_judging=False)))
     monkeypatch.setattr(factory,'create_scientific_policy',lambda *a:policy)
     monkeypatch.setattr(factory,'_root',lambda:tmp_path)
     def prepare(**kwargs):

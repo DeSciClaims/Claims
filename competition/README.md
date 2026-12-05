@@ -1,5 +1,27 @@
 # Weekly competition controller components
 
+## Operational scoring updates without rescoring
+
+An owner-approved scheduling/audit deployment can retain the current scientific
+configuration and rules revision. It does not change models, prompts, samples,
+request identities, attempt limits, score denominators or completed judgments.
+
+The trusted service environment pins `CLAIMS_SCIENTIFIC_OPERATIONAL_RUNTIME_FILE`
+and `CLAIMS_SCIENTIFIC_OPERATIONAL_RUNTIME_SHA256`. The read-only record binds one
+round/configuration/revision, exact before/after implementation hashes and an
+allowlist of scheduling/audit source changes. It overrides only paper concurrency
+(up to 30), package concurrency (up to 12) and shared request concurrency (up to
+1,000). The same hash-bound record must be published under
+`operational-runtime:<round_id>` and is available through
+`GET /public/competition/rounds/{round_id}/operational-runtime`.
+
+Drain the scoped services before changing the shared gate. Reuse the same state
+directory and original policy; do not invoke a scoring-restart amendment.
+Requests and durable responses retain their existing keys. Batched audit-head
+reads are authoritative snapshots; mutable dispatch ownership still uses the
+original CAS protocol. Identical local evidence bytes avoid repeated fsyncs,
+with hash/collision verification retained.
+
 ## Independent submission intake
 
 With `independent_intake: true`, recurring rounds open on the calendar while a

@@ -76,14 +76,16 @@ class CompetitionWorkerCoordinator:
 
     def _validated_policy(self) -> dict[str, Any]:
         record = self.backend.get_round(self.round_id)
+        from .operational_runtime import compatible as operational_compatible
         if (
             record.get("round_id") != self.round_id
             or int(record.get("rules_revision", 1)) != getattr(self.evaluation, "rules_revision", 1)
             or record.get("network") != self.network
             or record.get("configuration_sha256")
             != self.evaluation.configuration_sha256
-            or self.evaluation.configuration.get("competition_policy_runtime")
-            != policy_runtime_config()
+            or (self.evaluation.configuration.get("competition_policy_runtime")
+            != policy_runtime_config() and not operational_compatible(self.round_id,
+                self.evaluation.configuration,rules_revision=record.get('rules_revision',1)))
             or canonical_sha256(self.evaluation.configuration)
             != self.evaluation.configuration_sha256
         ):

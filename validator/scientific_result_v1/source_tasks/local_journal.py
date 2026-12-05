@@ -54,6 +54,18 @@ class LocalJournal(Store):
             os.close(fd)
 
     def _write(self, path, data, *, replace=False):
+        # An immutable, already durable object needs neither another temporary
+        # copy nor another fsync. Preserve collision detection and the atomic
+        # create path for concurrent first writers.
+        if not replace:
+            try:
+                existing = path.read_bytes()
+            except FileNotFoundError:
+                pass
+            else:
+                if existing != data:
+                    raise ValueError('Immutable blob collision')
+                return
         fd, temporary = tempfile.mkstemp(prefix='.pending-', dir=path.parent)
         try:
             with os.fdopen(fd, 'wb') as stream:

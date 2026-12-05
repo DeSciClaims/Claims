@@ -255,10 +255,12 @@ def create_bronze_inputs(row: Mapping[str, Any], backend: Any) -> Any:
     if row.get("evaluation_binding") is not None and document.get("binding") != row["evaluation_binding"]:
         raise ValueError("private evaluation binding differs from backend")
     configuration = document.get("configuration")
+    from .operational_runtime import compatible as operational_compatible
     if (not isinstance(configuration, dict)
         or canonical_sha256(configuration) != row["configuration_sha256"]
         or document.get("configuration_sha256") != row["configuration_sha256"]
         or (configuration.get("competition_policy_runtime") != policy_runtime_config()
+            and not operational_compatible(round_id,configuration,rules_revision=row.get('rules_revision',1))
             and not _payout_only_runtime_cutover(
                 round_id, configuration,
                 {**configuration, "competition_policy_runtime": policy_runtime_config()},

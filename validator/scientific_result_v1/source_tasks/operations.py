@@ -571,14 +571,21 @@ class Operations:
 
 def retained_usage(store, run_refs):
     """One event per confirmed/unknown provider attempt, independent of cache consumers."""
-    result=[];seen=set()
+    result=[];runs={}
     for ref in run_refs:
         run=store.load(ref,JudgeRunReceipt)
-        if run.run_id in seen:continue
-        seen.add(run.run_id)
-        digest=store.head('provider-usage:'+run.run_id)
+        if run.run_id in runs and runs[run.run_id]!=run:
+            raise ValueError('Conflicting retained judge attempt')
+        runs.setdefault(run.run_id,run)
+    keys=['provider-usage:'+run_id for run_id in runs]
+    heads=(store.heads(keys) if callable(getattr(store,'heads',None))
+           else {key:store.head(key) for key in keys})
+    for run in runs.values():
+        digest=heads['provider-usage:'+run.run_id]
         if digest is None:raise ValueError('Retained judge attempt lacks usage provenance')
         usage=json.loads(store.get_blob(digest))
+        if usage['run_id']!=run.run_id:
+            raise ValueError('Retained usage belongs to another judge attempt')
         result.append({'model':usage['model'],'pass_id':run.run_id,'status':'error' if run.error else 'success',
             'cost_kind':'actual' if usage['billing_available'] else 'unavailable',
             'cost_usd':usage['usage'].get('cost'),'prompt_tokens':usage['usage'].get('prompt_tokens'),

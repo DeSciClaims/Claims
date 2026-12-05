@@ -9,8 +9,8 @@ import time
 
 class SharedRequestGate:
     def __init__(self, directory, limit):
-        if type(limit) is not int or not 1<=limit<=500:
-            raise ValueError('Shared request limit must be between 1 and 500')
+        if type(limit) is not int or not 1<=limit<=1000:
+            raise ValueError('Shared request limit must be between 1 and 1000')
         self.directory=Path(directory);self.directory.mkdir(parents=True,exist_ok=True,mode=0o700)
         self.limit=limit;self.local=threading.BoundedSemaphore(limit)
         self.held=threading.local();self.lock=threading.Lock();self.next_slot=os.getpid()%limit

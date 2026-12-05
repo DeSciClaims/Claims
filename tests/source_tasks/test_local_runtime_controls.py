@@ -39,9 +39,10 @@ def test_failed_runtime_is_called_once_and_stays_failed_on_resume(tmp_path,monke
  child=ops.scoped();assert child.max_provider_attempts==1
 
 
-def test_maximum_is_500_and_controls_cannot_mutate_scientific_parameters():
+def test_maximum_is_1000_and_controls_cannot_mutate_scientific_parameters():
  assert validate(CONTROL)==CONTROL
- for changed in [{'shared_max_llm_requests':501},{'max_provider_attempts':0},{'source_tokens':1}]:
+ assert validate({**CONTROL,'shared_max_llm_requests':1000,'max_submissions_per_paper':12})
+ for changed in [{'shared_max_llm_requests':1001},{'max_submissions_per_paper':13},{'max_provider_attempts':0},{'source_tokens':1}]:
   with pytest.raises(ValueError):validate({**CONTROL,**changed})
 
 
