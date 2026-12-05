@@ -105,3 +105,55 @@ def test_recovery_requires_pinned_owner_record_and_exact_round_policy(tmp_path, 
     recovery._read.cache_clear()
     with pytest.raises(ValueError, match='hash mismatch'):
         recovery.active(row)
+
+
+def test_parent_recovery_success_is_reused_without_a_new_paid_attempt(tmp_path):
+    from validator.scientific_result_v1.source_tasks.store import canonical,sha
+    store=Store(tmp_path/'store');request={'role':'PRIMARY','payload':{'same':True}}
+    root=sha(canonical(request));parent=authorization([root]);parent['authorization_sha256']='b'*64
+    current=authorization([root]);current['parents']=(parent,)
+    previous={**request,'technical_recovery':{'authorization_sha256':'b'*64,'original_request_sha256':root}}
+    failed=store.put({'attempts':[{'response':None,'error':'timeout'}]})
+    success=store.put({'attempts':[{'response':'f'*64,'error':None}]})
+    store.advance('model-operation:'+root,None,failed.sha256)
+    store.advance('model-operation:'+sha(canonical(previous)),None,success.sha256)
+    assert recovery.annotate(request,current,store)==previous
+    assert recovery.annotate({'different':True},current,store)=={'different':True}
+
+
+def test_parent_successful_case_is_preferred_to_original_and_new_failures(tmp_path,monkeypatch):
+    backing=Store(tmp_path/'db');base=RemoteStore(tmp_path/'cache',SimpleNamespace())
+    monkeypatch.setattr(RemoteStore,'head',lambda self,k:backing.head(k))
+    monkeypatch.setattr(RemoteStore,'heads',lambda self,ks:{k:backing.head(k)for k in ks})
+    monkeypatch.setattr(RemoteStore,'get_blob',lambda self,k:backing.get_blob(k))
+    key='budgeted-case:case';root='1'*64;old_run=backing.put({'run_id':root+':1'})
+    failed=backing.put({'error':'timeout','run_refs':[old_run.model_dump(mode='json')]})
+    success=backing.put({'error':None,'run_refs':[],'result':{'bit':0}})
+    backing.advance(key,None,failed.sha256)
+    parent_name='technical-recovery:'+'b'*64+':'+key
+    backing.advance(parent_name,None,success.sha256)
+    auth=authorization([root]);parent=authorization([root]);parent['authorization_sha256']='b'*64;auth['parents']=(parent,)
+    wrapped=recovery.TechnicalRecoveryStore(base,auth)
+    assert wrapped.head(key)==success.sha256
+    assert backing.head(key)==failed.sha256
+
+
+def test_parent_chain_is_hash_bound_and_cannot_change_round_policy(tmp_path,monkeypatch):
+    backing=Store(tmp_path/'db')
+    def value(revision=4):
+        return dict(kind=recovery.KIND,round_id='r',configuration_sha256='b'*64,rules_revision=revision,
+            approved_by='owner',approved_at='now',reason='transport recovery',incident_metadata_sha256='c'*64,
+            request_keys=['d'*64],papers=[dict(stage='screen',paper_id='p',predecessor_receipt_sha256='e'*64)])
+    parent=backing.put(value());metadata=backing.put({'parent_authorizations':[parent.sha256]})
+    child=value();child['incident_metadata_sha256']=metadata.sha256;ref=backing.put(child)
+    decoded=recovery._decode(backing.read(ref),ref.sha256)
+    monkeypatch.setattr(recovery,'active',lambda row:decoded)
+    backing.advance('technical-recovery:r',None,ref.sha256)
+    monkeypatch.setattr(recovery,'TechnicalRecoveryStore',lambda original,r:r)
+    wrapper,loaded=recovery.apply(backing,{'round_id':'r'})
+    assert loaded['parents'][0]['authorization_sha256']==parent.sha256
+    wrong=backing.put(value(revision=3));meta=backing.put({'parent_authorizations':[wrong.sha256]})
+    child['incident_metadata_sha256']=meta.sha256;bad=backing.put(child)
+    decoded=recovery._decode(backing.read(bad),bad.sha256)
+    backing.advance('technical-recovery:r',ref.sha256,bad.sha256)
+    with pytest.raises(ValueError,match='another round policy'):recovery.apply(backing,{'round_id':'r'})

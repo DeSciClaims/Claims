@@ -33,6 +33,10 @@ def _read(path, expected):
             raw = stream.read()
     finally:
         os.close(fd)
+    return _decode(raw, expected)
+
+
+def _decode(raw, expected):
     if not digest(expected) or hashlib.sha256(raw).hexdigest() != expected:
         raise ValueError('Technical recovery hash mismatch')
     record = json.loads(raw)
@@ -85,18 +89,26 @@ def annotate(request, recovery, store=None):
     if recovery is None:
         return request
     original = sha(canonical(request))
-    if original not in recovery['authorized_requests']:
+    records = [recovery, *recovery.get('parents', ())]
+    candidates = [{**request, 'technical_recovery': {
+        'authorization_sha256': record['authorization_sha256'],
+        'original_request_sha256': original}}
+        for record in records if original in record['authorized_requests']]
+    if not candidates:
         return request
     if store is not None:
-        previous = store.head('model-operation:' + original)
-        if previous is None:
+        # Earlier recovery successes are just as reusable as original successes.
+        # Never spend another paid attempt merely because authorization changed.
+        for candidate in [request, *candidates]:
+            previous = store.head('model-operation:' + sha(canonical(candidate)))
+            if previous is None:
+                continue
+            attempts = json.loads(store.get_blob(previous))['attempts']
+            if any(a['response'] is not None and a['error'] is None for a in attempts):
+                return candidate
+        if store.head('model-operation:' + original) is None:
             raise ValueError('Recovery request has no original attempt ledger')
-        attempts = json.loads(store.get_blob(previous))['attempts']
-        if any(a['response'] is not None and a['error'] is None for a in attempts):
-            return request  # A late successful completion always wins over recovery.
-    return {**request, 'technical_recovery': {
-        'authorization_sha256': recovery['authorization_sha256'],
-        'original_request_sha256': original}}
+    return candidates[0]
 
 
 class TechnicalRecoveryStore(RemoteStore):
@@ -109,18 +121,24 @@ class TechnicalRecoveryStore(RemoteStore):
         if not key.startswith('budgeted-case:'):
             return key
         if key not in self._case_names:
-            previous = super().head(key)
-            redirect = False
-            if previous is not None:
-                saved = json.loads(self.get_blob(previous))
-                if saved.get('error') is not None:
-                    for ref in saved['run_refs']:
-                        run = json.loads(self.get_blob(ref['sha256']))
-                        if run['run_id'].rsplit(':', 1)[0] in self.recovery['authorized_requests']:
-                            redirect = True
-                            break
-            self._case_names[key] = ('technical-recovery:' + self.recovery['authorization_sha256'] + ':' + key
-                                     if redirect else key)
+            records = [self.recovery, *self.recovery.get('parents', ())]
+            names = ['technical-recovery:' + r['authorization_sha256'] + ':' + key for r in records]
+            all_names = [*names, key]
+            heads = super().heads(all_names)
+            saved = {name: json.loads(self.get_blob(digest)) for name, digest in heads.items()
+                     if digest is not None}
+            successful = next((name for name in all_names if name in saved
+                               and saved[name].get('error') is None), None)
+            if successful is not None:
+                self._case_names[key] = successful
+            else:
+                # Only failures caused by an expressly authorized operation move
+                # to the new namespace. Scientific FAIL verdicts have no error.
+                authorized = set().union(*(r['authorized_requests'] for r in records))
+                redirect = any(
+                    json.loads(self.get_blob(ref['sha256']))['run_id'].rsplit(':', 1)[0] in authorized
+                    for value in saved.values() for ref in value.get('run_refs', []))
+                self._case_names[key] = names[0] if redirect else key
         return self._case_names[key]
 
     def head(self, key):
@@ -141,4 +159,15 @@ def apply(store, record):
         return store, None
     if store.head('technical-recovery:' + record['round_id']) != recovery['authorization_sha256']:
         raise ValueError('Technical recovery authorization is not published')
+    metadata = json.loads(store.get_blob(recovery['incident_metadata_sha256']))
+    parents = metadata.get('parent_authorizations', [])
+    if (not isinstance(parents, list) or len(parents) > 8 or len(set(parents)) != len(parents)
+            or any(not digest(parent) or parent == recovery['authorization_sha256'] for parent in parents)):
+        raise ValueError('Invalid technical recovery parent chain')
+    decoded = [_decode(store.get_blob(parent), parent) for parent in parents]
+    if any((parent['round_id'], parent['configuration_sha256'], parent['rules_revision']) !=
+           (recovery['round_id'], recovery['configuration_sha256'], recovery['rules_revision'])
+           for parent in decoded):
+        raise ValueError('Technical recovery parent belongs to another round policy')
+    recovery = {**recovery, 'parents': tuple(decoded)}
     return TechnicalRecoveryStore(store, recovery), recovery
