@@ -40,6 +40,20 @@ def _drain_evaluation(pool: ThreadPoolExecutor | None) -> int:
     return 0
 
 
+def _warm_scientific_transport() -> None:
+    """Resolve SDK lazy imports before concurrent calls and their deadlines.
+
+    LiteLLM's first provider-map construction imports configuration classes for
+    many providers. Resolving it once here avoids competing import locks inside
+    the async executor. This initializes an adapter; it sends no model request.
+    """
+    from litellm.utils import ProviderConfigManager, LlmProviders
+
+    ProviderConfigManager.get_provider_chat_config(
+        model="qwen/qwen3.8-flash", provider=LlmProviders.OPENROUTER,
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--role", choices=("controller", "bronze", "worker", "handoff", "production"), required=True)
@@ -125,6 +139,8 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"status": "startup_error", "error_type": type(exc).__name__}),
               file=sys.stderr, flush=True)
         return 1
+    if args.role == "controller" and os.environ.get("CLAIMS_SCIENTIFIC_OPERATIONAL_RUNTIME_FILE"):
+        _warm_scientific_transport()
     evaluation_pool = ThreadPoolExecutor(max_workers=1) if independent_intake and not args.once and not args.schedule_only else None
     evaluation_future = None
     while True:

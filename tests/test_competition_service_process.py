@@ -4,6 +4,17 @@ from types import ModuleType, SimpleNamespace
 from neurons import competition_service
 
 
+def test_scientific_warmup_resolves_adapter_without_making_model_call(monkeypatch):
+    calls = []
+    module = ModuleType('litellm.utils')
+    module.LlmProviders = SimpleNamespace(OPENROUTER='openrouter')
+    module.ProviderConfigManager = SimpleNamespace(
+        get_provider_chat_config=lambda **kwargs: calls.append(kwargs))
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    competition_service._warm_scientific_transport()
+    assert calls == [{'model': 'qwen/qwen3.8-flash', 'provider': 'openrouter'}]
+
+
 def test_slow_scoring_does_not_block_intake_or_recurrence(monkeypatch,tmp_path):
     import json
     import threading
