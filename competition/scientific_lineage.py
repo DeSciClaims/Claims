@@ -36,6 +36,23 @@ def reference(store,digest):
     return FileRef(relative_path='blobs/'+digest,sha256=digest,byte_length=len(raw),media_type='application/octet-stream')
 
 
+def seed_continuation_sha256(store,receipt):
+    """Return the exact, verified authorization used for the original seed."""
+    from validator.scientific_result_v1.source_tasks import seed_continuation as contract
+    binding=receipt.binding
+    scope=tuple(getattr(binding,k) for k in ('protocol_id','round_id','stage','paper_id'))
+    manifest=json.loads(store.read(receipt.sampling_manifest))
+    value=contract.verify(store,scope=scope,source_packet_sha256=binding.source_packet_sha256,
+        source_frame_sha256=binding.source_frame_sha256,current_policy_sha256=binding.policy_sha256,
+        input_pool_sha256=binding.input_pool_sha256,secret=bytes.fromhex(manifest['revealed_seed_hex']),
+        original_commitment=manifest['seed_commitment'])
+    if value is None:return None
+    digest=store.head(contract.key(scope,binding.policy_sha256))
+    if digest is None or json.loads(store.get_blob(digest))!=value:
+        raise ValueError('Seed continuation changed during publication verification')
+    return digest
+
+
 def compatible_plan(store,receipt,current,precommitted_order,*,allow_excluded=False):
     old=store.load(receipt.comparison_plan,ComparisonPlan)
     seen=set();child=current
@@ -108,6 +125,9 @@ def verify_current_grid(round_id,stage,*,backend,pairs,round_record=None):
                 original=rows[row['challenger_hotkey']]
                 if any(row.get(k)!=v for k,v in original.items()):
                     raise ValueError('Scientific pair scores/components differ from exact retained evidence')
-            evidence.append({'paper_id':paper_id,'silver_receipt_sha256':digest,'revision':receipt.binding.revision,
-                'comparison_plan_sha256':sha(canonical(current))})
+            item={'paper_id':paper_id,'silver_receipt_sha256':digest,'revision':receipt.binding.revision,
+                'comparison_plan_sha256':sha(canonical(current))}
+            continuation=seed_continuation_sha256(store,receipt)
+            if continuation is not None:item['seed_continuation_sha256']=continuation
+            evidence.append(item)
     return evidence

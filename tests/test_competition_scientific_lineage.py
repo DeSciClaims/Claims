@@ -42,3 +42,41 @@ def test_lineage_reuses_immutable_blobs_but_refreshes_remote_heads(tmp_path,monk
         assert store.head('scientific-plan:round:final')=='second'
     assert len(downloads)==1
     assert heads==['first','second']
+
+
+def seed_receipt(store,kwargs):
+    from types import SimpleNamespace
+    manifest=store.put({'revealed_seed_hex':kwargs['secret'].hex(),'seed_commitment':kwargs['original_commitment']})
+    scope=kwargs['scope']
+    return SimpleNamespace(binding=SimpleNamespace(protocol_id=scope[0],round_id=scope[1],stage=scope[2],paper_id=scope[3],
+        source_packet_sha256=kwargs['source_packet_sha256'],source_frame_sha256=kwargs['source_frame_sha256'],
+        policy_sha256=kwargs['current_policy_sha256'],input_pool_sha256=kwargs['input_pool_sha256']),sampling_manifest=manifest)
+
+
+def test_publication_lineage_includes_verified_original_seed_authorization(tmp_path):
+    from tests.source_tasks.test_seed_continuation import official_fixture,approve
+    from competition.scientific_lineage import seed_continuation_sha256
+    store,value,kwargs=official_fixture(tmp_path);ref=approve(store,value,kwargs)
+    assert seed_continuation_sha256(store,seed_receipt(store,kwargs))==ref.sha256
+
+
+def test_ordinary_current_policy_seed_needs_no_continuation_field(tmp_path):
+    from tests.source_tasks.test_seed_continuation import fixture
+    from validator.scientific_result_v1.source_tasks.seed_continuation import commitment
+    from competition.scientific_lineage import seed_continuation_sha256
+    store,_,kwargs=fixture(tmp_path)
+    kwargs['original_commitment']=commitment(kwargs['secret'],kwargs['scope'],kwargs['source_packet_sha256'],kwargs['current_policy_sha256'])
+    assert seed_continuation_sha256(store,seed_receipt(store,kwargs))is None
+
+
+@pytest.mark.parametrize('change',['missing','different_pool','different_paper','different_policy','different_seed'])
+def test_publication_lineage_rejects_unapproved_seed_metadata(tmp_path,change):
+    from tests.source_tasks.test_seed_continuation import official_fixture,approve
+    from competition.scientific_lineage import seed_continuation_sha256
+    store,value,kwargs=official_fixture(tmp_path)
+    if change!='missing':approve(store,value,kwargs)
+    if change=='different_pool':kwargs['input_pool_sha256']='a'*64
+    if change=='different_paper':kwargs['scope']=(*kwargs['scope'][:3],'other')
+    if change=='different_policy':kwargs['current_policy_sha256']='b'*64
+    if change=='different_seed':kwargs['secret']=b'x'*32
+    with pytest.raises((ValueError,KeyError)):seed_continuation_sha256(store,seed_receipt(store,kwargs))
