@@ -99,3 +99,35 @@ def test_resume_cannot_be_used_by_a_different_backend(setup):
     with pytest.raises(ValueError,match='backend changed'):
         resume.verify_current_grid('round','final',backend=SimpleNamespace(),pairs=setup.pairs)
     assert resume.verify_current_grid('round','final',backend=SimpleNamespace(backend=setup.backend),pairs=setup.pairs)
+
+
+def test_terminal_inputs_and_copy_diagnostics_are_reused_only_while_guard_holds(monkeypatch):
+    from competition.scientific_publication_recovery import reuse_terminal_inputs
+    from competition import scientific_scoring
+    calls=[];changed=[False]
+    def check():
+        if changed[0]:raise ValueError('inputs changed')
+    backend=SimpleNamespace(list_paper_jobs=lambda *a:(calls.append('jobs')or[{'status':'completed'}]),
+        get_paper_evaluation=lambda *a:(calls.append('evaluation')or{'receipt':'original'}))
+    monkeypatch.setattr(scientific_scoring,'scientific_copy_diagnostics',lambda **kw:(calls.append('copies')or{'miner':{'is_copy':False}}))
+    resume=SimpleNamespace(round_id='round',stage='final',check_current=check)
+    reuse_terminal_inputs(backend,resume)
+    for _ in range(2):
+        backend.list_paper_jobs('round','final','paper')[0]['status']='mutated'
+        backend.get_paper_evaluation('round','final','paper')['receipt']='mutated'
+        scientific_scoring.scientific_copy_diagnostics(round_id='round',stage='final',backend=backend)['miner']['is_copy']=True
+    assert calls==['jobs','evaluation','copies']
+    assert backend.list_paper_jobs('round','final','paper')[0]['status']=='completed'
+    with pytest.raises(ValueError):backend.list_paper_jobs('other','final','paper')
+    changed[0]=True
+    with pytest.raises(ValueError):scientific_scoring.scientific_copy_diagnostics(round_id='round',stage='final',backend=backend)
+
+
+def test_nonterminal_inputs_are_not_cached(monkeypatch):
+    from competition.scientific_publication_recovery import reuse_terminal_inputs
+    from competition import scientific_scoring
+    monkeypatch.setattr(scientific_scoring,'scientific_copy_diagnostics',lambda **kw:{})
+    backend=SimpleNamespace(list_paper_jobs=lambda *a:[{'status':'leased'}],get_paper_evaluation=lambda *a:None)
+    reuse_terminal_inputs(backend,SimpleNamespace(round_id='round',stage='final',check_current=lambda:None))
+    with pytest.raises(ValueError,match='not terminal'):backend.list_paper_jobs('round','final','paper')
+    with pytest.raises(ValueError,match='not terminal'):backend.get_paper_evaluation('round','final','paper')

@@ -20,5 +20,7 @@ selection, signing and independent backend publication checks still run.
 Only the explicitly hash-pinned completed audit is reused. This is not an
 automatic cache or a waiver for unverified outputs. Repeated checks during that
 one-shot publication refresh the authoritative heads and score-grid identities.
+Terminal worker/evaluation reads and identical copy diagnostics are reused within
+that one-shot process; nonterminal inputs and changed evidence are rejected.
 No extraction or LLM judging runs. The signed publication request is retained
 privately before transmission, allowing transport recovery without another audit.

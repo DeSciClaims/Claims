@@ -45,6 +45,34 @@ def _state(backend,rid,stage):
         'policy':policy,'stage':ledger[-1],'sample':sample,'pairs':_pairs(pairs),'exclusions':exclusions})
 
 
+def reuse_terminal_inputs(backend,resume):
+    """Reuse sealed job/evaluation reads inside this single guarded publication."""
+    from . import scientific_scoring
+    for name in ('list_paper_jobs','get_paper_evaluation'):
+        original=getattr(backend,name);cache={}
+        def read(rid,stage,pid,_original=original,_cache=cache,_name=name):
+            if (rid,stage)!=(resume.round_id,resume.stage):
+                raise ValueError('Publication input reuse scope changed')
+            key=(rid,stage,pid)
+            if key not in _cache:
+                value=_original(rid,stage,pid)
+                if ((_name=='list_paper_jobs' and (not value or any(j.get('status')!='completed'for j in value))) or
+                    (_name=='get_paper_evaluation' and value is None)):
+                    raise ValueError('Publication input is not terminal')
+                _cache[key]=deepcopy(value)
+            return deepcopy(_cache[key])
+        setattr(backend,name,read)
+    original_copy=scientific_scoring.scientific_copy_diagnostics;copies={}
+    def copy(**kwargs):
+        if (kwargs.get('round_id'),kwargs.get('stage'))!=(resume.round_id,resume.stage) or kwargs.get('backend') is not backend:
+            raise ValueError('Publication diagnostic reuse scope changed')
+        resume.check_current()
+        key=canonical_sha256({k:v for k,v in kwargs.items()if k!='backend'})
+        if key not in copies:copies[key]=original_copy(**kwargs)
+        return deepcopy(copies[key])
+    scientific_scoring.scientific_copy_diagnostics=copy
+
+
 class AuditedPublicationResume:
     def __init__(self,*,backend,round_id,stage,audit_path,audit_sha256):
         path=Path(audit_path)

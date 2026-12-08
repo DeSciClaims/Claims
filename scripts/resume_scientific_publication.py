@@ -10,7 +10,7 @@ from datetime import datetime,UTC
 from competition.intake_lock import CompetitionBackend
 from competition import scientific_lineage
 from competition.publication import canonical_sha256
-from competition.scientific_publication_recovery import AuditedPublicationResume
+from competition.scientific_publication_recovery import AuditedPublicationResume,reuse_terminal_inputs
 
 
 def main():
@@ -40,6 +40,7 @@ def main():
     if not args.publish:return
     from competition import pilot_controller_factory,weekly_automation
     scientific_lineage.verify_current_grid=resume.verify_current_grid
+    reuse_terminal_inputs(backend,resume)
     original_publish=backend.publish_round
     def publish(rid,receipt):
         resume.check_current()
