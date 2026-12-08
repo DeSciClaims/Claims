@@ -748,3 +748,32 @@ is enforced and that the five reviewed thread defaults survive the guest's
 clean-environment boundary through setup and execution. Other host variables
 and Python paths remain excluded. The test also checks separate UIDs, denied
 cross-slot key reads, memory enforcement, cleanup and slot reuse after OOM.
+
+### Post-evaluation verification
+
+Finalization replays the retained scientific evidence in parallel, by paper.
+`CLAIMS_SCIENTIFIC_VERIFY_WORKERS` defaults to **6**. With the native backend
+and a persistent `CLAIMS_SCIENTIFIC_EVIDENCE_ROOT`, each replay runs in a fresh
+Python process. `CLAIMS_SCIENTIFIC_VERIFY_MODE=threads` selects the compatibility
+path; custom backend/replay adapters also keep that path. No model calls are
+made by mechanical replay.
+
+Successful paper verifications have private, authenticated checkpoints. Stage
+advancement, code audit, winner selection and publication can reuse a checkpoint
+only when the frozen projection, pair scores, rules, comparison plan, verifier
+implementation, current heads and retained evidence still match. Changed,
+missing or corrupted evidence forces replay or rejection. Failed papers do not
+discard successful checkpoints. Legacy SQLite caches still get parallel replay
+but do not qualify for persistent verification checkpoints.
+
+Independent job/evaluation reads use at most **12** concurrent requests, set by
+`CLAIMS_SCIENTIFIC_VERIFY_IO_WORKERS`. These bounds are separate from scientific
+judge and miner-worker concurrency. Results retain their original order.
+Progress is recorded under `verification-progress-v1/` in the evidence root,
+including completed papers, full replays, reused checkpoints and elapsed time.
+Checkpoints normally live under `verification-checkpoints-v1/`; an optional
+`CLAIMS_SCIENTIFIC_VERIFY_CACHE_ROOT` isolates benchmark checkpoints. Both must
+remain private to the trusted verifier.
+
+This changes execution and reuse, without changing scientific checks, scores,
+advancement rules or publication requirements.

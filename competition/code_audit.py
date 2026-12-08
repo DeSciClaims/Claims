@@ -122,8 +122,9 @@ def collect_final_code_evidence(
     if not paper_ids or len(set(paper_ids)) != len(paper_ids):
         raise ValueError("code audit final sample is empty or repeated")
     jobs_by_hotkey: dict[str, list[dict[str, Any]]] = {key: [] for key in expected}
-    for paper_id in paper_ids:
-        jobs = backend.list_paper_jobs(round_id, stage, paper_id)
+    from .scientific_verification import bounded_io
+    batches=bounded_io(lambda pid:backend.list_paper_jobs(round_id,stage,pid),paper_ids) if scientific else (backend.list_paper_jobs(round_id,stage,pid)for pid in paper_ids)
+    for paper_id,jobs in zip(paper_ids,batches):
         if len(jobs) != len(expected) or {row.get("hotkey") for row in jobs} != set(expected):
             raise ValueError("code audit final job grid is incomplete")
         for job in jobs:

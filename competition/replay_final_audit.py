@@ -29,8 +29,11 @@ def audit_replay_final(
     if not sample:
         raise ValueError("replay final audit has no final paper sample")
     paper_receipts = []
-    for row in sample:
-        frozen = backend.get_paper_evaluation(round_id, stage, row["paper_id"])
+    from .scientific_verification import bounded_io
+    from .scientific_lineage import enabled
+    fetch=lambda row:backend.get_paper_evaluation(round_id,stage,row['paper_id'])
+    frozen_rows=bounded_io(fetch,sample) if enabled(round_record) else map(fetch,sample)
+    for row,frozen in zip(sample,frozen_rows):
         if frozen is None or not isinstance(frozen.get("result_private"), dict):
             raise ValueError("replay final audit has an unscored paper")
         paper_receipts.append({
