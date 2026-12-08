@@ -41,5 +41,36 @@ def test_dispatch_and_preflight_render_the_compact_contract_only_when_enabled():
     expected=generation_contract(schema);expected.pop('x-claims-budgeted-json-object',None)
     assert actual==expected
     legacy=copy.deepcopy(schema);legacy.pop('x-claims-compact-pointer-generation')
-    assert generation_contract(legacy)==legacy
+    # Without compaction the full enum is kept; only the local marker is removed.
+    unmarked=json.loads(json.dumps(legacy).replace(', "x-claims-properties-only": true',''))
+    assert generation_contract(legacy)==unmarked and unmarked!=legacy
+    plain=copy.deepcopy(unmarked);assert generation_contract(plain) is plain
     with pytest.raises(ValueError):generation_contract({'x-claims-compact-pointer-generation':True})
+
+
+def test_properties_only_rule_survives_compaction_and_marker_never_reaches_a_provider():
+    _,payload,schema=fixture()
+    assert '"x-claims-properties-only": true' in json.dumps(schema)
+    compact=generation_contract(schema);text=json.dumps(compact)
+    assert 'x-claims-properties-only' not in text
+    assert 'never cite a component id from inspection_component_ids or candidate_hints by itself' in text
+    route=SimpleNamespace(model='qwen/qwen3.8-flash',max_output_tokens=16384)
+    wire=provider_request('Inspect original properties.',{**payload,'stage_schema':schema},route)
+    assert 'x-claims-properties-only' not in json.dumps(wire)
+
+
+def test_scientific_result_matches_get_no_properties_only_rule():
+    data,_,_=fixture();data['task']={**data['task'],'scope_kind':'SCIENTIFIC_RESULT'}
+    payload=pooled([dict(key='case1',data=data)])
+    payload.update(original_operation='source_match',budgeted_wire_format=WIRE_FORMAT,budgeted_response_format='json_object')
+    schema=batch_schema(MatchResponse,payload);schema['x-claims-compact-pointer-generation']=True
+    text=json.dumps(generation_contract(schema))
+    assert 'x-claims-properties-only' not in json.dumps(schema) and 'never cite a component id' not in text
+
+
+def test_whitelist_is_unchanged_by_the_marker():
+    data,payload,schema=fixture()
+    # A complete component root is still rejected locally; its property still passes.
+    with pytest.raises(jsonschema.ValidationError):
+        validate_case(json.dumps(match_result(data,'/results/0/fields/0')),MatchResponse,data,payload,'case1')
+    validate_case(json.dumps(match_result(data,'/results/0/fields/0/value')),MatchResponse,data,payload,'case1')

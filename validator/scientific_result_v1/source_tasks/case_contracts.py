@@ -3,10 +3,13 @@ import copy
 import json
 
 from .contracts import MatchResponse
-from .literals import LiteralDocument
+from .literals import LiteralDocument, scan_document
 from .response_schema import supplied_property_pointers
 
 WIRE_FORMAT = 'case_keyed_typed_json_v2'
+# Marks a pointer whitelist from which complete component roots were removed
+# (SOURCE_CONTEXT matches cite original properties only). Not a constraint.
+PROPERTIES_ONLY = 'x-claims-properties-only'
 
 
 def portable_unions(schema):
@@ -46,16 +49,18 @@ def case_schema(response_type, data, source_aliases=()):
     if response_type is MatchResponse:
         if alias is not None: props['output_alias']['const'] = alias
         ids = data.get('inspection_component_ids', [])
-        if data.get('scan_scope') == 'COMPLETE_ORIGINAL_JSON':
+        document = scan_document(data)
+        if document is not None:
             props['inspected_component_ids'] = dict(type='object', properties={
                 'manifest_sha256': dict(type='string', const=data['inspection_manifest_sha256'])},
                 required=['manifest_sha256'], additionalProperties=False)
-            document = LiteralDocument(data['original_extraction_json'].encode())
             available = set(document.spans)
             pointers = {pointer for pointer in available if any(
                 pointer == root or pointer.startswith(root + '/') for root in ids)}
+            # A chunk may hold only the pieces of an oversize component; its root is then not shown.
             property_roots = {root + '/' + key.replace('~','~0').replace('/','~1')
-                for root in ids if isinstance(document.resolve(root), dict) for key in document.resolve(root)}
+                for root in ids if root in document.spans and isinstance(document.resolve(root), dict)
+                for key in document.resolve(root)}
         else:
             props['inspected_component_ids']['const'] = ids
             nodes = [*data.get('components', {}).values(), *data.get('context_headers', {}).values()]
@@ -74,6 +79,11 @@ def case_schema(response_type, data, source_aliases=()):
         definitions.pop('CsvRef', None)  # Matching currently permits original JSON references only.
         if pointers:
             definitions['JsonRef']['properties']['pointer']['enum'] = sorted(pointers)
+            if task.get('scope_kind') == 'SOURCE_CONTEXT':
+                # Generation-only hint: when the enum is too long to show, the
+                # model still needs to know component roots are excluded here.
+                # generation_contract strips it before any provider sees it.
+                definitions['JsonRef']['properties']['pointer'][PROPERTIES_ONLY] = True
     else:
         if packet.get('packet_id') is not None: props['packet_id']['const'] = packet['packet_id']
         check = definitions['DimensionCheck']
@@ -163,7 +173,7 @@ def unpack_case(payload, case):
         key = value['shared_value_ref']; original = payload['shared_values'][key]
         if sha(canonical(original)) != key: raise ValueError('Changed case transport value')
         return copy.deepcopy(original)
-    for name in ('original_extraction_json', 'computed_closure_views', 'inspection_component_ids'):
+    for name in ('original_extraction_json', 'original_json_excerpts', 'computed_closure_views', 'inspection_component_ids'):
         if name in data: data[name] = resolve(data[name])
     if isinstance(data.get('components'), dict):
         data['components'] = {key: resolve(value) for key, value in data['components'].items()}

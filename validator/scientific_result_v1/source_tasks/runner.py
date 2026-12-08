@@ -58,7 +58,8 @@ def make_operations(*,store,settings,policy_sha256,trace_dir,deadline=None,offli
         if params.declared_context_window_tokens!=route.context_window_tokens:raise ValueError('Frozen context capacity differs')
         providers=sorted({e['provider_name'] for e in snapshot['endpoints'] if 'structured_outputs' in e.get('supported_parameters',[])})
         if not providers:raise ValueError('No frozen strict-schema provider')
-        expected=(TOOLS,'required' if harness['version']==5 else 'auto',32768,harness['stage_timeout_seconds']) if harness else ((),'none',diagnostic['max_output_tokens'],7200) if diagnostic else ((),'none',16384,120)
+        judge_timeout=route.request_timeout_seconds if route.request_timeout_seconds in {120,150} else 120
+        expected=(TOOLS,'required' if harness['version']==5 else 'auto',32768,harness['stage_timeout_seconds']) if harness else ((),'none',diagnostic['max_output_tokens'],7200) if diagnostic else ((),'none',16384,judge_timeout)
         if (params.tools,params.tool_choice,route.max_output_tokens,route.request_timeout_seconds)!=expected:
             raise ValueError('Provider parameters differ from frozen harness')
         if (route.temperature,route.top_p,route.n)!=((None,None,None) if diagnostic else (0,1,1)):
@@ -74,6 +75,7 @@ def make_operations(*,store,settings,policy_sha256,trace_dir,deadline=None,offli
                 api_base=params.api_base,provider_preferences={'require_parameters':True,'allow_fallbacks':True})
         else:
             runtimes[role]=SourceTaskRuntime(model=route.model,api_key=key or '',api_base=params.api_base,max_tokens=route.max_output_tokens,
+                timeout=route.request_timeout_seconds,request_deadline=route.request_timeout_seconds,
                 reasoning_effort=params.reasoning_effort,provider_preferences={'require_parameters':True,'allow_fallbacks':True})
     return Operations(store=store,routes=routes,runtimes=runtimes,tokenizers={role:tokenizer for role in routes},
         trace_dir=trace_dir,deadline=deadline or time.time()+settings.sealed_evaluation_timeout_seconds,policy_hash=policy_sha256,offline=offline,

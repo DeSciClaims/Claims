@@ -18,8 +18,14 @@ def literal_default(annotation):
 
 
 def freeze_settings(store,*,route_snapshots,execution_policy,models=None,provider_allowlists=None,sealed_evaluation_timeout_seconds=1800,
-                    harness='dspy',hermes_python=None,diagnostic_profiles=None):
-    """No credentials enter the descriptor. Caller signs/freezes the resulting round config."""
+                    harness='dspy',hermes_python=None,diagnostic_profiles=None,request_timeout_seconds=120):
+    """No credentials enter the descriptor. Caller signs/freezes the resulting round config.
+
+    request_timeout_seconds is the per-request deadline of ordinary DSPy judge
+    routes: 120, or 150 when the owner freezes the longer deadline for a round.
+    """
+    if request_timeout_seconds not in {120,150} or type(request_timeout_seconds) is not int:
+        raise ValueError('A frozen judge request deadline must be 120 or owner-approved 150 seconds')
     if provider_allowlists:
         raise ValueError('Judge provider allowlists are not supported; use OpenRouter default routing')
     if type(sealed_evaluation_timeout_seconds) is not int or sealed_evaluation_timeout_seconds not in {1800,7200}:
@@ -70,7 +76,7 @@ def freeze_settings(store,*,route_snapshots,execution_policy,models=None,provide
             supports_images='image' in snapshot['architecture']['input_modalities'],context_window_tokens=context,
             temperature=None if diagnostic else 0,top_p=None if diagnostic else 1,n=None if diagnostic else 1,
             max_output_tokens=output_tokens,
-            request_timeout_seconds=harness_contract['stage_timeout_seconds'] if harness_contract else 7200 if diagnostic else 120,provider_parameters=parameters))
+            request_timeout_seconds=harness_contract['stage_timeout_seconds'] if harness_contract else 7200 if diagnostic else request_timeout_seconds,provider_parameters=parameters))
     values={**runtime_descriptor(),'model_routes':routes,'execution_policy':store.put(execution_policy),
         'sealed_evaluation_timeout_seconds':sealed_evaluation_timeout_seconds,
         'source_token_budgets':SOURCE_TOKEN_BUDGETS,'structured_packet_tokens_per_shard':STRUCTURED_PACKET_TOKENS}

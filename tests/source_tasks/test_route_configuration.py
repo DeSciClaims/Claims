@@ -131,3 +131,44 @@ def test_historical_review_settings_are_readable_but_not_run_under_new_limits(tm
     old['structured_packet_tokens_per_shard']=64000
     with pytest.raises(ValueError,match='Unsupported combination'):
         FrozenSettings.model_validate_json(json.dumps(old),strict=True)
+
+
+def _snapshots():
+    return {model: {'id': model, 'architecture': {'input_modalities': ['text']},
+                    'endpoints': [{'provider_name': 'test', 'context_length': 262144,
+                                   'supported_parameters': ['structured_outputs']}]}
+            for model in {*MODELS.values(), 'deepseek/deepseek-v4-flash-0731', 'qwen/qwen3.8-flash', 'moonshotai/kimi-k2.5'}}
+
+
+def test_owner_frozen_150_second_deadline_reaches_every_judge_runtime(tmp_path):
+    store = Store(tmp_path / 'store')
+    settings, _ = freeze_settings(store, route_snapshots=_snapshots(), execution_policy={'mode': 'test'},
+                                  request_timeout_seconds=150)
+    assert {route.request_timeout_seconds for route in settings.model_routes} == {150}
+    ops = make_operations(store=store, settings=settings, policy_sha256='1' * 64, trace_dir=tmp_path / 'traces', offline=True)
+    assert {(r.timeout, r.request_deadline) for r in ops.runtimes.values()} == {(150, 150)}
+
+
+def test_default_deadline_is_unchanged_and_other_values_are_refused(tmp_path):
+    store = Store(tmp_path / 'store')
+    settings, _ = freeze_settings(store, route_snapshots=_snapshots(), execution_policy={'mode': 'test'})
+    assert {route.request_timeout_seconds for route in settings.model_routes} == {120}
+    ops = make_operations(store=store, settings=settings, policy_sha256='1' * 64, trace_dir=tmp_path / 'traces', offline=True)
+    assert {(r.timeout, r.request_deadline) for r in ops.runtimes.values()} == {(120, 120)}
+    for value in (90, 200, 150.0):
+        with pytest.raises(ValueError, match='120 or owner-approved 150'):
+            freeze_settings(store, route_snapshots=_snapshots(), execution_policy={'mode': 'test'}, request_timeout_seconds=value)
+    with pytest.raises(ValueError, match='fixed provider parameters'):
+        SourceTaskRuntime(model='test', api_key='', timeout=150, request_deadline=120)
+
+
+def test_deepseek_primary_swap_keeps_independent_judges(tmp_path):
+    store = Store(tmp_path / 'store')
+    swapped = {'SOURCE_READER': 'deepseek/deepseek-v4-flash-0731', 'PRIMARY': 'deepseek/deepseek-v4-flash-0731',
+               'SECONDARY': 'qwen/qwen3.8-flash', 'ARBITER': 'moonshotai/kimi-k2.5'}
+    settings, _ = freeze_settings(store, route_snapshots=_snapshots(), execution_policy={'mode': 'test'}, models=swapped)
+    assert {r.role: r.model for r in settings.model_routes} == swapped
+    # The source reader may not share the secondary judge's model.
+    with pytest.raises(ValueError, match='Independent judge model identities'):
+        freeze_settings(store, route_snapshots=_snapshots(), execution_policy={'mode': 'test'},
+                        models={**swapped, 'SOURCE_READER': 'qwen/qwen3.8-flash'})

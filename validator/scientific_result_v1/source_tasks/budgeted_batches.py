@@ -150,7 +150,7 @@ def decode_result(raw, response_type, data, *, source_aliases=None):
             if 'anchor_ids'in request:request['anchor_ids']=remap(request['anchor_ids'])
     if response_type is MatchResponse and isinstance(parsed.get('inspected_component_ids'),dict):
         declared=parsed['inspected_component_ids']
-        if (data.get('scan_scope')!='COMPLETE_ORIGINAL_JSON' or set(declared)!={'manifest_sha256'}
+        if (data.get('scan_scope') not in {'COMPLETE_ORIGINAL_JSON','ORIGINAL_JSON_CHUNK'} or set(declared)!={'manifest_sha256'}
             or declared['manifest_sha256']!=data['inspection_manifest_sha256']):
             raise ValueError('Full inspection requires the exact explicitly certified component manifest')
         parsed={**parsed,'inspected_component_ids':data['inspection_component_ids']}
@@ -191,7 +191,7 @@ def pooled(items):
             data['authoritative_evidence'] = {'shared_source_anchor_refs': ids}
         if isinstance(data.get('components'), dict):
             data['components'] = {key: shared(value) for key, value in data['components'].items()}
-        for name in ('original_extraction_json','computed_closure_views','inspection_component_ids'):
+        for name in ('original_extraction_json','original_json_excerpts','computed_closure_views','inspection_component_ids'):
             if name in data:data[name]=shared(data[name])
         if isinstance(data.get('packet'), dict):
             for name in ('objects', 'relations', 'context_headers', 'closures', 'csv_blocks', 'document_bindings'):
@@ -207,13 +207,51 @@ def retryable_case(failure):
     return isinstance(failure, (ValueError, jsonschema.ValidationError))
 
 
+FEEDBACK_POINTERS = 8
+
+
+def pointer_feedback(failure):
+    """Say why a cited output pointer was rejected, with a few real nearby paths.
+
+    The generic enum message told judges to "cite pointers of objects supplied
+    in this case", which is exactly what a rejected SOURCE_CONTEXT component
+    root is, so the re-sent answer repeated it. Suggestions are only exact
+    whitelist entries below the cited path or below its nearest supplied
+    ancestor (never a different top-level object), at most FEEDBACK_POINTERS.
+    """
+    import json
+    if (failure.validator != 'enum' or list(failure.absolute_path)[-1:] != ['pointer']
+            or not isinstance(failure.instance, str) or not isinstance(failure.validator_value, list)):
+        return None
+    cited = failure.instance
+    allowed = [a for a in failure.validator_value if isinstance(a, str)]
+    nearest = lambda root: sorted((a for a in allowed if a.startswith(root + '/')),
+                                  key=lambda a: (a.count('/'), a))[:FEEDBACK_POINTERS]
+    shown = lambda paths: ', '.join(json.dumps(p, ensure_ascii=False)[:160] for p in paths)
+    below = nearest(cited)
+    if below:
+        return (f'{json.dumps(cited, ensure_ascii=False)[:200]} is a complete component, and this case permits '
+                f'only its original properties. Cite the property that holds the matching value, for example: {shown(below)}.')
+    parts = cited.split('/')
+    for depth in range(len(parts) - 1, 2, -1):  # stop above the top-level object (/section/index)
+        parent = '/'.join(parts[:depth]); options = nearest(parent)
+        if options:
+            return (f'{json.dumps(cited, ensure_ascii=False)[:200]} is not a path in this case\'s original data. '
+                    f'Paths that exist under {json.dumps(parent, ensure_ascii=False)[:160]} include: {shown(options)}.')
+    return (f'{json.dumps(cited, ensure_ascii=False)[:200]} is not a path this case permits. Cite only exact original '
+            'paths shown in this case\'s components and their properties; do not cite an object from another case.')
+
+
 def case_feedback(failure):
     """Short, specific rejection reason for a retried case (never the full allowed-value list)."""
     import json
     import jsonschema
     if isinstance(failure, jsonschema.ValidationError):
         where = '/' + '/'.join(str(part) for part in failure.absolute_path)
-        if failure.validator == 'enum':
+        pointer = pointer_feedback(failure)
+        if pointer:
+            reason = f'{pointer} (at {where})'
+        elif failure.validator == 'enum':
             reason = (f'{json.dumps(failure.instance, ensure_ascii=False)[:200]} at {where} is not an allowed value. '
                       'Use only values offered for that field in this case; for output references, cite only '
                       'pointers of objects supplied in this case.')
@@ -225,6 +263,18 @@ def case_feedback(failure):
         reason = str(failure)[:500]
     return {'reason': reason, 'instruction': 'Your previous answer for this case was rejected for the reason above. '
             'Answer this case again from its evidence, correct that problem, and follow the case schema exactly.'}
+
+
+def take(pending, limit, budget=None):
+    """The next batch: up to limit cases, and within the input budget unless one case alone exceeds it.
+
+    Case inputs are counted before sharing, so the bound is conservative.
+    """
+    items = []; total = 0
+    for item in pending[:limit]:
+        if items and budget and total + item.get('bytes', 0) > budget: break
+        items.append(item); total += item.get('bytes', 0)
+    return items
 
 
 class Coordinator:
@@ -269,6 +319,8 @@ class Coordinator:
         group = (role, operation, alias)
         item = dict(key=key, ops=ops, role=role, operation=operation, data=data,
                     response_type=response_type, validate=validate, future=Future())
+        if ops.budgeted_profile.get('batch_input_target_bytes'):
+            item['bytes'] = len(canonical(data))
         with self.lock:
             self.pending[group].append(item)
             if group not in self.running:
@@ -336,7 +388,8 @@ class Coordinator:
                     self.running.remove(group); del self.pending[group]; return
                 first = self.pending[group][0]
                 limit = first['ops'].budgeted_profile['matching_batch_size' if group[1] == 'source_match' else 'judging_batch_size']
-                items = self.pending[group][:limit]; del self.pending[group][:len(items)]
+                items = take(self.pending[group], limit, first['ops'].budgeted_profile.get('batch_input_target_bytes'))
+                del self.pending[group][:len(items)]
             # Stable ordering and item-level caches allow interruption-safe reuse.
             items.sort(key=lambda item: item['key'])
             # Independent batches do not wait on earlier calls for this miner.
@@ -401,6 +454,9 @@ class Coordinator:
             if failure is None:
                 try:
                     if raw is None: raise ValueError('Batch omitted this case; other cases remain usable')
+                    from .reference_handles import reference_error
+                    rejected=reference_error(raw)
+                    if rejected: raise ValueError(rejected)
                     if data.get('budgeted_wire_format') == 'case_keyed_typed_json_v2':
                         from .case_contracts import validate_case
                         raw=validate_case(raw,item['response_type'],item['data'],data,item['key'],restorations=restored)
