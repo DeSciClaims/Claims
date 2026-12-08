@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import urllib.parse
 import urllib.request
@@ -30,6 +31,10 @@ class TrustedPdfFetcher:
     max_pdf_bytes: int = 100_000_000
     timeout_seconds: int = 60
     http_open: Callable[[str, int], Any] | None = field(default=None, repr=False)
+    # Only trusted controllers/exporters receive these settings. They never
+    # travel with staged PDFs or miner job specifications.
+    supabase_url: str = field(default_factory=lambda: os.environ.get("CLAIMS_COMPETITION_PDF_SUPABASE_URL", ""))
+    supabase_key: str = field(default_factory=lambda: os.environ.get("CLAIMS_COMPETITION_PDF_SUPABASE_KEY", ""), repr=False)
 
     def __post_init__(self) -> None:
         if self.max_pdf_bytes < 1 or self.timeout_seconds < 1:
@@ -86,6 +91,30 @@ class TrustedPdfFetcher:
             raise ValueError("PDF is empty or exceeds the configured size limit")
         return content
 
+    def _supabase_request(self, url: str) -> urllib.request.Request | None:
+        origin = urllib.parse.urlsplit(self.supabase_url)
+        parsed = urllib.parse.urlsplit(url)
+        if not self.supabase_url or parsed.netloc != origin.netloc:
+            return None
+        if origin.scheme != "https" or origin.path not in {"", "/"} or origin.query or origin.fragment:
+            raise ValueError("Supabase storage endpoint must be an HTTPS origin")
+        prefix = next((p for p in ("/storage/v1/object/public/", "/storage/v1/object/authenticated/")
+                       if parsed.path.startswith(p)), None)
+        if prefix is None or parsed.query or parsed.fragment:
+            raise ValueError("PDF is outside approved Supabase storage")
+        path = urllib.parse.unquote(parsed.path[len(prefix):])
+        parts = path.split("/")
+        if (len(parts) < 2 or parts[0] != "claims-papers"
+            or any(p in {"", ".", ".."} for p in parts)):
+            raise ValueError("PDF is outside approved Supabase bucket")
+        if not self.supabase_key:
+            raise ValueError("private Supabase storage credential is unavailable")
+        target = self.supabase_url.rstrip("/") + "/storage/v1/object/authenticated/" + urllib.parse.quote(path, safe="/")
+        return urllib.request.Request(target, headers={
+            "Accept": "application/pdf", "apikey": self.supabase_key,
+            "Authorization": "Bearer " + self.supabase_key,
+        })
+
     def fetch(self, url: str, expected_sha256: str) -> bytes:
         if not re.fullmatch(r"[0-9a-f]{64}", expected_sha256):
             raise ValueError("pinned PDF SHA-256 is invalid")
@@ -98,7 +127,16 @@ class TrustedPdfFetcher:
             content = self._read(response["Body"], declared_size=int(length) if length is not None else None)
         else:
             self._https_url(url)
-            if self.http_open is None:
+            private_request = self._supabase_request(url)
+            if private_request is not None:
+                # Never forward a storage credential through a redirect,
+                # including to another otherwise allowlisted host.
+                class NoRedirects(urllib.request.HTTPRedirectHandler):
+                    def redirect_request(self, *args, **kwargs):
+                        raise ValueError("private PDF storage redirects are forbidden")
+                response = urllib.request.build_opener(NoRedirects()).open(
+                    private_request, timeout=self.timeout_seconds)
+            elif self.http_open is None:
                 opener = urllib.request.build_opener(_AllowedRedirects(self._https_url))
                 response = opener.open(urllib.request.Request(url, headers={
                     "Accept": "application/pdf",

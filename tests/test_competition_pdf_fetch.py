@@ -69,3 +69,34 @@ def test_private_hippius_fetch_uses_trusted_s3_client():
     ]
     with pytest.raises(ValueError, match="approved S3"):
         fetcher.fetch("s3://other-bucket/secret.pdf", SHA)
+
+
+def test_private_supabase_fetch_keeps_frozen_url_and_confines_credentials(monkeypatch):
+    origin = 'https://project.supabase.co'
+    calls = []
+    def build(handler):
+        def open(request, **kwargs):
+            calls.append((request, handler))
+            return Response(url=origin + '/storage/v1/object/authenticated/claims-papers/paper.pdf')
+        return SimpleNamespace(open=open)
+    monkeypatch.setattr('urllib.request.build_opener', build)
+    fetcher = TrustedPdfFetcher(allowed_https_hosts=('project.supabase.co', 'papers.example.org'),
+        supabase_url=origin, supabase_key='server-secret')
+    url = origin + '/storage/v1/object/public/claims-papers/paper.pdf'
+    assert fetcher.fetch(url, SHA) == PDF
+    request, handler = calls[0]
+    assert '/object/authenticated/claims-papers/' in request.full_url
+    assert request.get_header('Authorization') == 'Bearer server-secret'
+    assert 'server-secret' not in repr(fetcher)
+    with pytest.raises(ValueError, match='redirects'):
+        handler.redirect_request(request, None, 302, '', {}, 'https://papers.example.org/steal')
+    with pytest.raises(ValueError, match='bucket'):
+        fetcher.fetch(url.replace('claims-papers', 'other'), SHA)
+    with pytest.raises(ValueError, match='bucket'):
+        fetcher.fetch(url.replace('paper.pdf', '%2E%2E/secret'), SHA)
+    missing = TrustedPdfFetcher(allowed_https_hosts=('project.supabase.co',), supabase_url=origin)
+    with pytest.raises(ValueError, match='credential'):
+        missing.fetch(url, SHA)
+    calls.clear()
+    assert fetcher.fetch('https://papers.example.org/paper.pdf', SHA) == PDF
+    assert calls[0][0].get_header('Authorization') is None
