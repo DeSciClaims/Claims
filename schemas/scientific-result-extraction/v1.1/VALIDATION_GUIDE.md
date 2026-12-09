@@ -326,9 +326,10 @@
 > the complete wire contract supplied once in the user message instead of in
 > `response_format.json_schema`. That contract is checked before any lossless
 > wire decoding, followed by the existing canonical and scientific checks. One
-> strict JSON object is still required: Markdown fences, trailing prose, duplicate
-> keys, missing binding IDs and invalid scientific verdicts are not repaired or
-> accepted. Request planning must count the same schema placement and actual
+> strict JSON object is still required: trailing prose, duplicate keys, missing
+> binding IDs and invalid scientific verdicts are not repaired or accepted. The
+> 9 December transport clarification below permits removing one complete outer
+> JSON fence before these same checks. Request planning must count the same schema placement and actual
 > DSPy rendering used at dispatch. Model identities, automatic provider routing,
 > judge independence, limits and scientific scoring remain unchanged. Activation
 > requires the new implementation identity; frozen historical runs are not
