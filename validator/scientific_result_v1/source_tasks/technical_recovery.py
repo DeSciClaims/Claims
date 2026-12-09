@@ -118,9 +118,13 @@ def saved_json_response(operations, request, response_type, validate=None):
     Only a complete JSON fence is removable, and all original wire/semantic
     checks run again. Original attempts, billing and successful caches survive.
     """
-    record = getattr(operations, 'technical_recovery', None)
+    active = getattr(operations, 'technical_recovery', None)
     annotation = request.get('technical_recovery')
-    if not record or not annotation or not record.get('incident_metadata_sha256'):
+    if not active or not annotation:
+        return None
+    record = next((r for r in [active, *active.get('parents', ())]
+                   if r['authorization_sha256'] == annotation['authorization_sha256']), None)
+    if not record or not record.get('incident_metadata_sha256'):
         return None
     metadata = json.loads(operations.store.get_blob(record['incident_metadata_sha256']))
     recovery = metadata.get('saved_json_envelope_recovery')
@@ -147,9 +151,12 @@ def saved_json_response(operations, request, response_type, validate=None):
             or run.parsed_response is not None or run.raw_response is None):
         raise ValueError('Saved JSON recovery changed original task, route or failed response')
     text = operations.store.read(run.raw_response).decode('utf-8')
-    if not text.lstrip().startswith('```'):
-        raise ValueError('Saved JSON recovery requires a complete JSON fence')
-    response_json(text)  # Reject malformed JSON, duplicate keys, prose and multiple values.
+    decoded = response_json(text)  # Reject malformed JSON, duplicate keys, prose and multiple values.
+    redundant_envelope = (request['stage_schema'].get('x-claims-eligibility-map')
+        and isinstance(decoded, dict) and isinstance(decoded.get('items'), dict)
+        and set(decoded) != {'items'})
+    if not text.lstrip().startswith('```') and not redundant_envelope:
+        raise ValueError('Saved JSON recovery requires a complete JSON fence or redundant keyed envelope')
     answer = source_adapter(request['stage_schema'], request['route']['model']).parse(None, text)
     result = response_type.model_validate(answer, strict=True)
     if validate:

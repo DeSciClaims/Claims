@@ -211,6 +211,8 @@ class ObjectContractAdapter(BudgetedObjectAdapter):
         # Check before keyed-list decoding: this is the exact model-facing wire
         # contract, not a repaired or partially accepted canonical response.
         result = response_json(completion)
+        if self.schema.get('x-claims-eligibility-map') or self.schema.get('x-claims-case-map'):
+            result = keyed_envelope(result)
         if not self.schema.get('x-claims-case-map'):
             jsonschema.validate(result, self.schema)
         return super().parse(signature, completion)

@@ -25,7 +25,7 @@ def test_transport_fence_rejects_ambiguous_or_malformed_content(raw):
     with pytest.raises(ValueError):response_json(raw)
 
 
-def recovery_case(tmp_path,monkeypatch,*,wrong_tile=False):
+def recovery_case(tmp_path,monkeypatch,*,wrong_tile=False,outer_metadata=False):
     from tests.source_tasks.test_docling_frame import fixture
     from validator.scientific_result_v1.source_tasks.contracts import JudgeRunReceipt
     from validator.scientific_result_v1.source_tasks.operations import Hold
@@ -39,7 +39,9 @@ def recovery_case(tmp_path,monkeypatch,*,wrong_tile=False):
             paid.append(stage);call=str(len(paid));output_dir.mkdir(parents=True,exist_ok=True)
             answer={'items':{t['tile_id']:{'eligible':True,'reason':'Reported result'}for t in payload['tiles']}}
             if wrong_tile:answer['items']['invented']=answer['items'].pop(next(iter(answer['items'])))
-            (output_dir/(call+'.response.txt')).write_text('```json\n'+json.dumps(answer)+'\n```')
+            if outer_metadata:answer['validation_feedback']='echoed transport metadata'
+            text=json.dumps(answer)
+            (output_dir/(call+'.response.txt')).write_text(text if outer_metadata else '```json\n'+text+'\n```')
             self.usage.append({'stage':stage,'call_id':call,'event':'request_complete','usage':{'cost':.001,'prompt_tokens':20,'completion_tokens':30}})
             raise ValueError('Expecting value: line 1 column 1 (char 0)')
     ops.runtimes['SECONDARY']=FencedRuntime()
@@ -107,3 +109,34 @@ def test_saved_recovery_rejects_a_different_request_or_role(tmp_path,monkeypatch
     request['role']='SOURCE_READER'
     with pytest.raises(ValueError,match='changed original'):
         saved_json_response(ops,request,EligibilityResponse)
+
+
+def test_object_eligibility_uses_the_same_outer_envelope_policy_as_strict_adapter():
+    import jsonschema
+    from validator.scientific_result_v1.source_tasks.runtime import ObjectContractAdapter,StrictAdapter
+    item={'type':'object','additionalProperties':False,'required':['eligible','reason'],
+          'properties':{'eligible':{'type':'boolean'},'reason':{'type':'string'}}}
+    items={'type':'object','additionalProperties':False,'required':['t1'],'properties':{'t1':item}}
+    schema={'type':'object','additionalProperties':False,'x-claims-eligibility-map':True,
+            'properties':{'items':items},'required':['items']}
+    body={'items':{'t1':{'eligible':False,'reason':'No reported result'}},'validation_feedback':'echo'}
+    for adapter in [ObjectContractAdapter(schema),StrictAdapter(schema)]:
+        assert adapter.parse(None,json.dumps(body))=={'items':[{'tile_id':'t1','eligible':False,'reason':'No reported result'}]}
+        body['items']['t1']['unknown']='still rejected'
+        with pytest.raises(jsonschema.ValidationError):adapter.parse(None,json.dumps(body))
+        del body['items']['t1']['unknown']
+
+
+def test_saved_outer_metadata_recovery_and_parent_cached_recovery(tmp_path,monkeypatch):
+    from validator.scientific_result_v1.source_tasks.preparation import prepare_paper
+    from validator.scientific_result_v1.source_tasks.docling_frame import EligibilityResponse
+    store,_,ops,kwargs,failed,paid,_,_=recovery_case(tmp_path,monkeypatch,outer_metadata=True)
+    def forbidden(**kwargs):raise AssertionError('No new model call')
+    ops.runtimes['SECONDARY']=SimpleNamespace(generate=forbidden,usage=[])
+    prepare_paper(**kwargs)
+    parent=ops.technical_recovery
+    fresh=ops.scoped();fresh.technical_recovery={**parent,'authorization_sha256':'b'*64,'parents':(parent,)}
+    request=json.loads(store.read(failed[0][1].request))
+    answer=fresh.request('SECONDARY','source_eligibility',request['payload'],EligibilityResponse)
+    assert answer.items and len(paid)==2
+    assert {run.run_id for _,run in failed}<=set(fresh.used)
