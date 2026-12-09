@@ -19,7 +19,8 @@ COMPETITION_FILES={'operational_runtime.py','execution_policy.py','scientific_fa
     'weekly_automation.py','controller_inputs.py','scientific_processes.py','scientific_process_worker.py'}
 SCIENTIFIC_FILES={'source_tasks/operations.py','source_tasks/remote.py',
     'source_tasks/local_journal.py','source_tasks/local_runtime_controls.py',
-    'source_tasks/evidence_transport.py','source_tasks/technical_recovery.py'}
+    'source_tasks/evidence_transport.py','source_tasks/technical_recovery.py',
+    'source_tasks/runtime.py'}
 
 
 @lru_cache(maxsize=2)

@@ -31,10 +31,11 @@ def test_extended_schema_and_all_reference_contracts_match_amended_guide():
     assert 'unmeasured_without_truth_corpus' in guide
 
 
-def test_strict_judge_adapter_does_not_strip_fences_or_allow_duplicate_keys():
+def test_judge_adapter_accepts_one_json_fence_but_rejects_ambiguous_json():
     adapter=StrictAdapter({'type':'object'})
     assert adapter.parse(None,'{"ok":true}')=={'ok':True}
-    for bad in ['```json\n{"ok":true}\n```','{"ok":true,"ok":false}','{} trailing']:
+    assert adapter.parse(None,'```json\n{"ok":true}\n```')=={'ok':True}
+    for bad in ['{"ok":true,"ok":false}','{} trailing','```json\n{}\n``` trailing','```json\n{}{}\n```']:
         with pytest.raises(ValueError):adapter.parse(None,bad)
 
 

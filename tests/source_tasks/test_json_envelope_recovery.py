@@ -1,0 +1,109 @@
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from validator.scientific_result_v1.source_tasks.runtime import response_json
+from validator.scientific_result_v1.sources import strict_json
+
+
+@pytest.mark.parametrize('fence', ['```json\n', '```\n', '\r\n```json\r\n'])
+def test_transport_fence_preserves_json_without_relaxing_miner_files(fence):
+    raw=fence+'{"x":false,"n":1.2300}\n```\n'
+    assert response_json(raw)=={'x':False,'n':1.23}
+    with pytest.raises(ValueError):strict_json(raw)
+
+
+@pytest.mark.parametrize('raw', [
+    'Explanation\n```json\n{}\n```', '```json\n{}\n```\nExplanation',
+    '```json\n{}\n```\n```json\n{}\n```', '```json\n{}{}\n```',
+    '```json\n{"x":1,"x":2}\n```', '```json\n{"x":NaN}\n```',
+    '```json\n{"x":1e400}\n```', '```json\n{"x":1}\n',
+    '```python\n{}\n```', '```json\n{"x":\n```',
+])
+def test_transport_fence_rejects_ambiguous_or_malformed_content(raw):
+    with pytest.raises(ValueError):response_json(raw)
+
+
+def recovery_case(tmp_path,monkeypatch,*,wrong_tile=False):
+    from tests.source_tasks.test_docling_frame import fixture
+    from validator.scientific_result_v1.source_tasks.contracts import JudgeRunReceipt
+    from validator.scientific_result_v1.source_tasks.operations import Hold
+    from validator.scientific_result_v1.source_tasks.preparation import prepare_paper
+
+    store,packet,ops=fixture(tmp_path,monkeypatch)
+    paid=[]
+    class FencedRuntime:
+        usage=[]
+        def generate(self,*,payload,output_dir,stage,**kwargs):
+            paid.append(stage);call=str(len(paid));output_dir.mkdir(parents=True,exist_ok=True)
+            answer={'items':{t['tile_id']:{'eligible':True,'reason':'Reported result'}for t in payload['tiles']}}
+            if wrong_tile:answer['items']['invented']=answer['items'].pop(next(iter(answer['items'])))
+            (output_dir/(call+'.response.txt')).write_text('```json\n'+json.dumps(answer)+'\n```')
+            self.usage.append({'stage':stage,'call_id':call,'event':'request_complete','usage':{'cost':.001,'prompt_tokens':20,'completion_tokens':30}})
+            raise ValueError('Expecting value: line 1 column 1 (char 0)')
+    ops.runtimes['SECONDARY']=FencedRuntime()
+    kwargs=dict(store=store,packet=packet,parsed_directories={},operations=ops,stages=['screen'],policy_sha256='1'*64)
+    with pytest.raises(Hold):prepare_paper(**kwargs)
+    failed=[(ref,store.load(ref,JudgeRunReceipt))for ref in ops.run_refs if store.load(ref,JudgeRunReceipt).error]
+    assert len(paid)==2 and len(failed)==2
+    original=failed[0][1].run_id.rsplit(':',1)[0]
+    # Local Store fixtures use SQL reservations; expose the authoritative head
+    # used by production's RemoteStore without modifying those original attempts.
+    ledger=store.put({'attempts':[{'response':None,'error':'format'}]*2})
+    store.advance('model-operation:'+original,None,ledger.sha256)
+    metadata=store.put({'saved_json_envelope_recovery':{'kind':'claims_saved_json_envelope_recovery_v1','requests':{original:failed[0][0].model_dump(mode='json')}}})
+    ops.technical_recovery={'authorization_sha256':'a'*64,'authorized_requests':frozenset([original]),'incident_metadata_sha256':metadata.sha256}
+    return store,packet,ops,kwargs,failed,paid,original,ledger.sha256
+
+
+def test_saved_source_response_recovers_without_provider_calls_and_replays(tmp_path,monkeypatch):
+    from validator.scientific_result_v1.source_tasks.contracts import FileRef,JudgeRunReceipt,SourceFrame
+    from validator.scientific_result_v1.source_tasks.docling_frame import validate_docling_frame
+    from validator.scientific_result_v1.source_tasks.preparation import prepare_paper
+    from validator.scientific_result_v1.source_tasks.operations import retained_usage
+    store,packet,ops,kwargs,failed,paid,original,head=recovery_case(tmp_path,monkeypatch)
+    def forbidden(**kwargs):raise AssertionError('Recovery must not make another provider call')
+    ops.runtimes['SECONDARY']=SimpleNamespace(generate=forbidden,usage=[])
+    saved,_=prepare_paper(**kwargs)
+    assert len(paid)==2
+    assert store.head('model-operation:'+original)==head
+    for ref,run in failed:assert store.load(ref,JudgeRunReceipt)==run
+    frame=store.load(FileRef.model_validate(saved['source_frame'],strict=True),SourceFrame)
+    assert validate_docling_frame(store,frame,packet)
+    recovered=[store.load(ref,JudgeRunReceipt)for ref in ops.run_refs if store.load(ref,JudgeRunReceipt).role=='SECONDARY'and store.load(ref,JudgeRunReceipt).error is None]
+    assert len(recovered)==1 and recovered[0].raw_response==failed[0][1].raw_response
+    assert recovered[0].run_id.rsplit(':',1)[0]!=original
+    usage=retained_usage(store,ops.run_refs)
+    new=next(v for v in usage if v['pass_id']==recovered[0].run_id)
+    assert new['cost_usd']==0 and new['dispatch_outcome']=='not_dispatched'
+    assert sum(v['cost_usd']or 0 for v in usage)==.002
+    original_request=json.loads(store.read(failed[0][1].request))
+    fresh=ops.scoped()
+    from validator.scientific_result_v1.source_tasks.docling_frame import EligibilityResponse
+    assert fresh.request('SECONDARY','source_eligibility',original_request['payload'],EligibilityResponse).items
+    assert {run.run_id for _,run in failed}<=set(fresh.used)
+    assert sum(v['cost_usd']or 0 for v in retained_usage(store,fresh.run_refs))==.002
+    assert prepare_paper(**kwargs)[0]==saved
+
+
+def test_saved_fence_cannot_repair_missing_or_unknown_source_tiles(tmp_path,monkeypatch):
+    from validator.scientific_result_v1.source_tasks.operations import Hold
+    from validator.scientific_result_v1.source_tasks.preparation import prepare_paper
+    store,packet,ops,kwargs,_,paid,original,head=recovery_case(tmp_path,monkeypatch,wrong_tile=True)
+    def forbidden(**kwargs):raise AssertionError('No extra provider attempt authorized')
+    ops.runtimes['SECONDARY']=SimpleNamespace(generate=forbidden,usage=[])
+    with pytest.raises(Hold):prepare_paper(**kwargs)
+    assert store.head('prepared-source:'+packet.round_id+':'+packet.paper_id)is None
+    assert store.head('model-operation:'+original)==head and len(paid)==2
+
+
+def test_saved_recovery_rejects_a_different_request_or_role(tmp_path,monkeypatch):
+    from validator.scientific_result_v1.source_tasks.docling_frame import EligibilityResponse
+    from validator.scientific_result_v1.source_tasks.technical_recovery import saved_json_response
+    store,_,ops,_,failed,_,original,_=recovery_case(tmp_path,monkeypatch)
+    request=json.loads(store.read(failed[0][1].request))
+    request['technical_recovery']={'authorization_sha256':'a'*64,'original_request_sha256':original}
+    request['role']='SOURCE_READER'
+    with pytest.raises(ValueError,match='changed original'):
+        saved_json_response(ops,request,EligibilityResponse)

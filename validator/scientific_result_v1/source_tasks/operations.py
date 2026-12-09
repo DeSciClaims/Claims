@@ -415,6 +415,10 @@ class Operations:
                 )
                 if validate:
                     validate(result)
+                from .technical_recovery import saved_json_response
+                recovered=saved_json_response(self,request,response_type,validate)
+                if recovered is not None and recovered[0] != result.model_dump(mode='json'):
+                    raise Conflict('Cached response differs from the authorized saved provider answer')
                 self.response_refs[key] = self.store.put(result)
                 for attempt in (1,2):
                     head=self.store.head("judge-run:"+key+":"+str(attempt))
@@ -444,20 +448,26 @@ class Operations:
             started=time.monotonic()
             dispatched=False
             failure=None
+            retained_run=None
             try:
+                from .technical_recovery import saved_json_response
+                recovered=saved_json_response(self,request,response_type,validate)
                 # A distinct provider context for each role and candidate. No earlier verdict to secondary.
-                with self.gate:
-                    if time.time() >= self.deadline:
-                        raise Hold("EVALUATOR", "Deadline expired in queue")
-                    if callable(getattr(runtime,"set_deadline",None)):runtime.set_deadline(self.deadline)
-                    dispatched=True
-                    answer = runtime.generate(
-                        instructions=prompt,
-                        payload=payload,
-                        output_dir=self.trace_dir / role,
-                        stage="source-task-" + operation + "-" + key[:16],
-                        **({'request':request} if self.harness else {}),
-                    )
+                if recovered is not None:
+                    answer,retained_run=recovered
+                else:
+                    with self.gate:
+                        if time.time() >= self.deadline:
+                            raise Hold("EVALUATOR", "Deadline expired in queue")
+                        if callable(getattr(runtime,"set_deadline",None)):runtime.set_deadline(self.deadline)
+                        dispatched=True
+                        answer = runtime.generate(
+                            instructions=prompt,
+                            payload=payload,
+                            output_dir=self.trace_dir / role,
+                            stage="source-task-" + operation + "-" + key[:16],
+                            **({'request':request} if self.harness else {}),
+                        )
                 raw = canonical(answer)
                 LiteralDocument(raw)
                 raw_ref = self.store.local.put_blob(sha(raw),raw)
@@ -470,7 +480,7 @@ class Operations:
             # Persistence failures are not model failures. Save a durable completion
             # before publishing audit heads or making the attempt terminal; resume
             # repairs that completion without dispatching the paid request again.
-            failure_record=self.record_run(key,ordinal,role,attempt_request,raw_ref,count,started,failure,dispatched=dispatched,operation=operation)
+            failure_record=self.record_run(key,ordinal,role,attempt_request,raw_ref,count,started,failure,dispatched=dispatched,operation=operation,retained_run=retained_run)
             if failure is None:
                 self.response_refs[key] = raw_ref
                 return result
@@ -485,13 +495,13 @@ class Operations:
         raise Hold('MODEL',message)
 
 
-    def record_run(self,key,ordinal,role,request,response,count,started,error,*,dispatched=True,operation='verification'):
+    def record_run(self,key,ordinal,role,request,response,count,started,error,*,dispatched=True,operation='verification',retained_run=None):
         usage=getattr(self.runtimes[role],"usage",[])
         if usage and not usage[-1].get('stage','').endswith(key[:16]):
             usage=[]
         if not dispatched:usage=[]
         last=usage[-1].get("usage",{}) if usage else ({"cost":0,"prompt_tokens":0,"completion_tokens":0} if not dispatched else {})
-        raw_response=response
+        raw_response=retained_run.raw_response if retained_run is not None else response
         if usage:
             call=usage[-1].get("call_id")
             path=self.trace_dir/role/(str(call)+".response.txt")
@@ -514,6 +524,8 @@ class Operations:
             'provider_request_id':usage[-1].get('provider_request_id') if usage else None,
             'provider':usage[-1].get('provider') if usage else None,
             'tokens_observed':bool(last),'dispatch_outcome':'not_dispatched' if not dispatched else 'confirmed' if usage else 'unknown'}
+        if retained_run is not None:
+            usage_record['saved_response_redecoded_from_run_id']=retained_run.run_id
         if error is not None:
             usage_record['failure']={'exception_type':type(error).__name__,'operation':operation,
                 'response_received':received,'category':receipt.error.category,'code':receipt.error.code,
