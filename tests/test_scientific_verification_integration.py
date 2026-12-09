@@ -69,7 +69,8 @@ def test_real_replay_checkpoint_reuse_and_changed_scores_rejected(completed_pape
     assert reads
 
 
-def test_actual_subprocess_replays_then_reuses_checkpoint(completed_paper, monkeypatch):
+@pytest.mark.parametrize('appeal_backend',[False,True])
+def test_actual_subprocess_replays_then_reuses_checkpoint(completed_paper, monkeypatch,appeal_backend):
     from competition.intake_lock import CompetitionBackend
     store, record, projection, pairs, _ = completed_paper
     requests=[]
@@ -99,7 +100,9 @@ def test_actual_subprocess_replays_then_reuses_checkpoint(completed_paper, monke
     try:
         monkeypatch.setenv('CLAIMS_SCIENTIFIC_EVIDENCE_ROOT',str(store.root))
         monkeypatch.setenv('CLAIMS_SCIENTIFIC_VERIFY_MODE','processes')
-        backend=CompetitionBackend(base_url=f'http://127.0.0.1:{server.server_port}',controller_token='unit-test-only')
+        from neurons.competition_duplicate_appeals import NonBlockingAppealsBackend
+        kind=NonBlockingAppealsBackend if appeal_backend else CompetitionBackend
+        backend=kind(base_url=f'http://127.0.0.1:{server.server_port}',controller_token='unit-test-only')
         first=lineage.verify_current_grid('r1','final',backend=backend,pairs=pairs)
         assert any(method=='PUT'for method,_ in requests)
         requests.clear()

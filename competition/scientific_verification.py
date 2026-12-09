@@ -194,10 +194,11 @@ class VerificationCache:
 
 def native_workers_supported(backend,replay):
     from .intake_lock import CompetitionBackend
+    from neurons.competition_duplicate_appeals import NonBlockingAppealsBackend
     from validator.scientific_result_v1.source_tasks.replay import replay as native
     mode=os.environ.get('CLAIMS_SCIENTIFIC_VERIFY_MODE','processes')
     if mode not in {'processes','threads'}:raise ValueError('Unknown scientific verification mode')
-    return (type(backend)is CompetitionBackend and set(vars(backend))=={'base_url','controller_token'}
+    return (type(backend)in {CompetitionBackend,NonBlockingAppealsBackend} and set(vars(backend))=={'base_url','controller_token'}
         and replay is native and bool(os.environ.get('CLAIMS_SCIENTIFIC_EVIDENCE_ROOT'))
         and mode=='processes')
 

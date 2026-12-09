@@ -64,3 +64,19 @@ def test_large_api_reads_are_bounded_and_keep_paper_order(monkeypatch):
         if x<2:barrier.wait(timeout=5)
         return x
     assert list(bounded_io(work,range(5)))==list(range(5))
+
+
+def test_native_verification_supports_the_standard_appeal_adapter_only(monkeypatch):
+    from competition.intake_lock import CompetitionBackend
+    from neurons.competition_duplicate_appeals import NonBlockingAppealsBackend
+    from competition.scientific_verification import native_workers_supported
+    from validator.scientific_result_v1.source_tasks.replay import replay
+    monkeypatch.setenv('CLAIMS_SCIENTIFIC_EVIDENCE_ROOT','/tmp/test-only-evidence')
+    monkeypatch.setenv('CLAIMS_SCIENTIFIC_VERIFY_MODE','processes')
+    class CustomProjection(CompetitionBackend):
+        def get_paper_evaluation(self,*args):return {'custom':'projection'}
+    for kind in [CompetitionBackend,NonBlockingAppealsBackend]:
+        backend=kind(base_url='https://example.test',controller_token='test-only')
+        assert native_workers_supported(backend,replay)
+    backend=CustomProjection(base_url='https://example.test',controller_token='test-only')
+    assert not native_workers_supported(backend,replay)
