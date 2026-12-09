@@ -21,6 +21,38 @@ SCIENCE = {
 ARCHIVE = {"TABLE_FIDELITY", "TABLE_INTERPRETATION", "TABLE_LINK_CONFORMANCE"}
 
 
+# Marker in the hold of a real omission claim against an early-stopped search.
+INCOMPLETE_OMISSION = 'Omission claimed before the complete output search; finish the search and judge again'
+
+
+def completes_on_omission(ops):
+    profile = getattr(ops, 'budgeted_profile', None) or {}
+    return profile.get('scan_chunk_omission_completion') == 'complete_remaining_chunks_v1'
+
+
+def incomplete_omission(ops, task, packet, response):
+    """A real requirement claimed missing while the output search stopped early.
+
+    That is a limit of the search, not a defect of the answer: under the profile
+    setting it holds for one completed search instead of an identical re-ask.
+    """
+    if not completes_on_omission(ops) or response.outcome != 'ASSESSED':
+        return False
+    if packet.match.coverage.exhaustive_fallback_completed:
+        return False
+    requirements = {r.requirement_id for r in task.requirements}
+    return any(c.missing_requirement_id in requirements
+               for check in response.checks for c in check.counterexamples)
+
+
+def needs_complete_search(ops, task, match, assessed):
+    """Run the completed search once, only for CONTENT cases held on an incomplete-search omission."""
+    if not completes_on_omission(ops) or task.task_kind != 'CONTENT' or match.coverage.exhaustive_fallback_completed:
+        return False
+    return any(v.state == 'HOLD' and any(INCOMPLETE_OMISSION in r.message for r in v.hold_reasons)
+               for _, _, v in assessed)
+
+
 def validate_judgment(response, task, packet, anchors, resolve):
     if response.task_id != task.task_id or response.packet_id != packet.packet_id:
         raise ValueError("Wrong task/packet echo")
@@ -98,6 +130,8 @@ def assess(ops, *, task, packet, evidence, secret, scope, resolve, expand=None, 
             if source_lookup is not None:data['source_lookup']=source_lookup
             packet_hash=sha(canonical(packet));fingerprint=sha(canonical(data))
             def validate(response):
+                if incomplete_omission(ops,task,packet,response):
+                    raise Hold('EVALUATOR',INCOMPLETE_OMISSION,code='LOOKUP_UNRESOLVED')
                 validate_judgment(response,task,packet,anchors,resolve)
                 if (getattr(ops,'budgeted_profile',None) is not None and source_lookup
                     and not source_lookup['complete_for_scope'] and response.outcome=='ASSESSED'

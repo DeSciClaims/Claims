@@ -1,3 +1,17 @@
+> **Owner-approved omission-search amendment, 10 December 2026:** under the frozen
+> profile setting `scan_chunk_omission_completion: complete_remaining_chunks_v1`, a
+> search over bounded chunks of the original JSON may still stop once every
+> requirement has a positive witness. If a judge then reports that a task's actual
+> requirement is missing while that search stopped early, the case is held with
+> `LOOKUP_UNRESOLVED` instead of being re-asked unchanged. The validator then
+> completes the search once for that case, inspecting every chunk for every
+> requirement, and judges the case again from the complete search. An omission is
+> accepted only from that complete search; every other judgment rule is unchanged.
+> An omission naming a requirement outside the task remains an invalid answer. If
+> the completed search cannot finish, the earlier result stands and nothing is
+> certified. Rounds frozen without the setting keep the earlier behavior, and
+> recorded judgments are not re-read.
+
 > **Owner-approved response-framing amendment, 9 December 2026:** a judge reply
 > that is exactly one Markdown code fence (an opening ```` ```json ```` or ```` ``` ````
 > line, then a closing ```` ``` ```` line) around the whole reply is read as the

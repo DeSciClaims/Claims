@@ -5,7 +5,8 @@ disjoint original subtrees, packed in document order. By default every chunk
 is inspected in parallel. With scan_chunk_early_stop, chunks run best-ranked
 first in waves of 1, 2, 4, ... and later waves ask only for requirements still
 without a witness; the search stops once every requirement has one. Absence
-and omission are certified only after every chunk answered.
+and omission are certified only after every chunk answered; full_search=True
+scans every chunk for every requirement (used once a judge claims an omission).
 """
 from .contracts import MatchResponse, MatchResult, RequirementMatch, SearchCoverage
 from .literals import escape
@@ -100,7 +101,7 @@ def plan(index, limit):
     return owned
 
 
-def chunked_match(index, task, ops, role, hints, required, limit):
+def chunked_match(index, task, ops, role, hints, required, limit, full_search=False):
     from concurrent.futures import ThreadPoolExecutor
     from .diagnostic_dispatch import worker_limit
     chunks = plan(index, limit)
@@ -156,7 +157,8 @@ def chunked_match(index, task, ops, role, hints, required, limit):
                     ops.used.extend(local.used); ops.run_refs.extend(local.run_refs)
                     ops.packet_refs.extend(local.packet_refs); ops.response_refs.update(local.response_refs)
 
-    early = bool(ops.budgeted_profile.get('scan_chunk_early_stop'))
+    # full_search=True finishes a search that early stop would end: every chunk, every requirement.
+    early = bool(ops.budgeted_profile.get('scan_chunk_early_stop')) and not full_search
     numbered = list(enumerate(chunks, 1))
     if early:
         # Best-ranked chunks first: exact source hits and ranked candidates lead.

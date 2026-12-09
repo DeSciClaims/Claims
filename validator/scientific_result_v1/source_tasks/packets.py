@@ -329,10 +329,10 @@ class Index:
                           'properties':values}
         return headers
 
-    def match(self, task, ops, *, evidence=None, role="PRIMARY"):
+    def match(self, task, ops, *, evidence=None, role="PRIMARY", full_search=False):
         if getattr(ops,'budgeted_profile',None) is not None and task.task_kind=='CONTENT':
             from .budgeted_validation import match
-            return match(self,task,ops,evidence or {},role)
+            return match(self,task,ops,evidence or {},role,full_search=full_search)
         available = sorted(self.components, key=lambda s: s.encode())
         original_properties={p.original_ref.pointer for o in [*self.objects,*self.relations] for p in o.properties if p.present}
         inspected = []

@@ -257,6 +257,16 @@ original result roots and V10 in the generation contract too. Neither this chang
 nor native schema generation eliminates provider failures; no automatic retry,
 provider pinning or silent response repair is introduced.
 
+The v14 chunked profile (production v2) searches bounded chunks of the original
+JSON best-ranked first and may stop once every requirement has a witness, so an
+early-stopped search never certifies an omission. With
+`scan_chunk_omission_completion`, a judge's claim that an actual requirement is
+missing after such a stop holds the case (`LOOKUP_UNRESOLVED`) rather than
+re-asking the same question. The search for that case is then completed once
+across every chunk, and the case is judged again from the complete search, where
+an omission can be accepted (guide amendment of 10 December 2026). A missing
+requirement ID outside the task stays an invalid answer.
+
 The final 30 November public-paper rehearsal used one usable saved reference
 output per paper plus a saved failed challenger, one attempt per operation, and
 the approved Qwen/DeepSeek/Kimi routes. Both papers passed offline replay and

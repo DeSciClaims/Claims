@@ -49,11 +49,14 @@ HANDLES_PROFILE = {**PROFILE, 'kind':'claims_budgeted_validation_diagnostic_v13'
 # (absence still needs every chunk), batches capped by input size so chunks stay
 # small. Reference handles are excluded (fewer valid judge answers). The
 # prompt-cache layout (prompt_cache_layout) is excluded too: reordering the
-# request changed judges' table-identity answers.
+# request changed judges' table-identity answers. When a judge claims a real
+# requirement is missing after an early stop, that case's search is completed
+# once and the case judged again; omission is only accepted after the full search.
 CHUNKED_PROFILE = {**PROFILE, 'kind':'claims_budgeted_validation_diagnostic_v14',
                    'matching_representation':'complete_original_json_in_bounded_chunks_v1',
                    'scan_chunk_bytes':200_000,'batch_input_target_bytes':250_000,
-                   'scan_chunk_early_stop':'ranked_waves_positive_witness_v1'}
+                   'scan_chunk_early_stop':'ranked_waves_positive_witness_v1',
+                   'scan_chunk_omission_completion':'complete_remaining_chunks_v1'}
 
 # Next-round production: the v14 settings, competition-eligible. The current
 # round keeps PRODUCTION_PROFILE; a round opts in by freezing this profile.
@@ -85,7 +88,7 @@ def enabled(ops):
     return getattr(ops, 'budgeted_profile', None) is not None
 
 
-def match(index, task, ops, evidence, role):
+def match(index, task, ops, evidence, role, full_search=False):
     """Rank once from the reusable output index, then inspect original candidates.
 
     Catalog entries retain original scalar/field properties. Nested field arrays
@@ -142,7 +145,7 @@ def match(index, task, ops, evidence, role):
         if limit:
             from .scan_chunks import whole_size, chunked_match
             if whole_size(index)>limit:
-                return chunked_match(index,task,ops,role,keys,data['required_requirement_ids'],limit)
+                return chunked_match(index,task,ops,role,keys,data['required_requirement_ids'],limit,full_search=full_search)
         # Conservative planning overhead; dispatch still counts the actual DSPy
         # request/schema and rejects anything outside the frozen model capacity.
         if ops.tokenizers[role](canonical(full).decode())+16384+route.max_output_tokens<=route.context_window_tokens:

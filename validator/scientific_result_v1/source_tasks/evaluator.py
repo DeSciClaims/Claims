@@ -21,7 +21,7 @@ from .packets import Index
 from .sampling import samples, audit_buckets, seed_commitment, selection_manifest, PROTOCOL
 from .source import validate_frame, selected_cards
 from .diagnostic_dispatch import worker_limit
-from .judging import assess
+from .judging import assess, needs_complete_search
 from .scoring import score
 from .operations import Hold
 from .source_recovery import SourceInventoryDefect
@@ -147,6 +147,18 @@ def buckets(index, frame, document_bindings, table_uid_by_output=None):
         )
         for k, v in sorted(owned.items())
     ]
+
+
+def complete_once(ops, task, result, judged, search):
+    """A judge reported an omission the early-stopped search cannot certify: finish
+    this case's search once, then judge it again (guide amendment, 10 December 2026).
+    If the completed search cannot finish, the original verdicts stand."""
+    match,_,_,assessed=result
+    if assessed is None or not needs_complete_search(ops,task,match,assessed):return result
+    try:complete=search()
+    except Hold:return result
+    if not complete.coverage.exhaustive_fallback_completed:return result
+    return judged(complete)
 
 
 class PaperEvaluator:
@@ -369,28 +381,32 @@ class PaperEvaluator:
                        else index.match(task,local,evidence=evidence_for(source_frame,task.evidence_anchor_ids)))
                 ranges={output:(tilemap[task.tile_ids[0]].first_data_row,tilemap[task.tile_ids[0]].stop_data_row)
                     for output,uid in table_uid_by_output.items() if task.task_kind=='ARCHIVE' and tilemap[task.tile_ids[0]].table_uid==uid}
-                packet=index.packet(task,binding,match,package_hash,db,owned_refs=owned_refs,table_ranges=ranges)
-                from .sharding import partition
-                try:
-                    if getattr(local,'harness',None) and task.task_kind=='OUTPUT_AUDIT':
-                        shards=partition(index,task,packet,tokenizers=local.tokenizers,owned_refs=owned_refs,
-                            table_ranges=ranges,source_frame=source_frame,force_audit_groups=True,unbounded_files=True)
-                    elif getattr(local,'harness',None):shards=[(task,packet)]
-                    else:shards=partition(index,task,packet,tokenizers=local.tokenizers,owned_refs=owned_refs,table_ranges=ranges,source_frame=source_frame)
-                except Hold as exc:
-                    if task.task_kind!='CONTENT' or task.scope_kind!='SCIENTIFIC_RESULT' or exc.category!='EVALUATOR':raise
-                    from .match_identity import refine_identity
-                    match=refine_identity(index,local,task,match,source_frame)
-                    packet=index.packet(task,binding,match,package_hash,db)
-                    shards=partition(index,task,packet,tokenizers=local.tokenizers,source_frame=source_frame)
+                def judged(match):
+                    packet=index.packet(task,binding,match,package_hash,db,owned_refs=owned_refs,table_ranges=ranges)
+                    from .sharding import partition
+                    try:
+                        if getattr(local,'harness',None) and task.task_kind=='OUTPUT_AUDIT':
+                            shards=partition(index,task,packet,tokenizers=local.tokenizers,owned_refs=owned_refs,
+                                table_ranges=ranges,source_frame=source_frame,force_audit_groups=True,unbounded_files=True)
+                        elif getattr(local,'harness',None):shards=[(task,packet)]
+                        else:shards=partition(index,task,packet,tokenizers=local.tokenizers,owned_refs=owned_refs,table_ranges=ranges,source_frame=source_frame)
+                    except Hold as exc:
+                        if task.task_kind!='CONTENT' or task.scope_kind!='SCIENTIFIC_RESULT' or exc.category!='EVALUATOR':raise
+                        from .match_identity import refine_identity
+                        match=refine_identity(index,local,task,match,source_frame)
+                        packet=index.packet(task,binding,match,package_hash,db)
+                        shards=partition(index,task,packet,tokenizers=local.tokenizers,source_frame=source_frame)
+                    from .evidence_batching import prepare
+                    prepared=prepare(local,source_frame,shards)
+                    if getattr(local,'budgeted_profile',None) is not None:
+                        from .budgeted_validation import assess_shards
+                        assessed=assess_shards(local,prepared,secret=secret,scope=scope,resolve=index.resolve,
+                            expand=lambda child_ops,current,requests,limit:expand_evidence(source_frame,current,requests,limit,tokenizers=child_ops.tokenizers))
+                    else:assessed=None
+                    return match,shards,prepared,assessed
+                match,shards,prepared,assessed=complete_once(local,task,judged(match),judged,
+                    lambda:index.match(task,local,evidence=evidence_for(source_frame,task.evidence_anchor_ids),full_search=True))
                 children.extend(child for child,_ in shards if child!=task)
-                from .evidence_batching import prepare
-                prepared=prepare(local,source_frame,shards)
-                if getattr(local,'budgeted_profile',None) is not None:
-                    from .budgeted_validation import assess_shards
-                    assessed=assess_shards(local,prepared,secret=secret,scope=scope,resolve=index.resolve,
-                        expand=lambda child_ops,current,requests,limit:expand_evidence(source_frame,current,requests,limit,tokenizers=child_ops.tokenizers))
-                else:assessed=None
                 for ordinal,(child,rendered,source_evidence,lookup) in enumerate(prepared):
                     packet_refs.append(store.put(rendered))
                     verdict=assessed[ordinal][2] if assessed is not None else assess(local,task=child,packet=rendered,evidence=source_evidence,source_lookup=lookup,
