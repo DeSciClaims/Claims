@@ -221,8 +221,10 @@ DeepSeek V4 Flash uses native `json_object` generation with the complete wire
 contract supplied once in the user message. `ObjectContractAdapter` requires one
 strict JSON object and validates it against that original schema before decoding
 any keyed matches or checks. The normal Pydantic and scientific checks then run.
-Markdown fences, trailing commentary, duplicate keys, unknown IDs and incomplete
-verdicts remain invalid; the adapter never strips text or repairs a response.
+One Markdown fence wrapping the whole reply is read as the object inside it
+(guide amendment of 9 December 2026). Prose around it, partial or repeated
+fences, trailing commentary, duplicate keys, unknown IDs and incomplete verdicts
+remain invalid; the adapter never repairs a response.
 A paired replay of three public Shukla request types produced valid responses in
 6/6 JSON-object calls versus 5/6 strict-schema calls, including a reproduced
 Baidu formatting failure. This small diagnostic motivates the transport change;

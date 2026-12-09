@@ -1,3 +1,13 @@
+> **Owner-approved response-framing amendment, 9 December 2026:** a judge reply
+> that is exactly one Markdown code fence (an opening ```` ```json ```` or ```` ``` ````
+> line, then a closing ```` ``` ```` line) around the whole reply is read as the
+> text inside that fence. That text must still be one strict JSON object and pass
+> every existing wire, canonical and scientific check. Prose before or after the
+> fence, partial or repeated fences, other languages, duplicate keys and malformed
+> JSON remain invalid; nothing inside the object is repaired. This applies only to
+> implementations that carry this amendment. Rounds frozen earlier keep the
+> earlier reading, and recorded judgments are not re-read.
+
 > **Owner-approved request-timeout amendment, 8 December 2026:** a round may
 > freeze a 150-second per-request model timeout (`request_timeout_seconds=150`)
 > instead of 120 seconds for its DSPy judge routes. The value is fixed in the

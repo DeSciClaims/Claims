@@ -63,8 +63,10 @@ def test_keyed_batch_keeps_present_invalid_children_and_reports_missing_cases(mo
     decoded=adapter.parse(None,json.dumps(partial))
     assert decoded['items']==[dict(case_id='a',result=partial['items']['a']),dict(case_id='b',result='malformed child')]
     assert all(item['case_id']!='c'for item in decoded['items'])
-    for bad in ('```json\n'+json.dumps(complete)+'\n```','{"items":{"a":{},"a":{}}}',
-                '{"items":{"unknown-case":{}}}'):
+    fenced=adapter.parse(None,'```json\n'+json.dumps(complete,indent=2)+'\n```')
+    assert fenced==adapter.parse(None,json.dumps(complete))
+    for bad in ('```json\n{"items":{"a":{},"a":{}}}\n```','{"items":{"a":{},"a":{}}}',
+                '{"items":{"unknown-case":{}}}','```json\n{"items":{"unknown-case":{}}}\n```'):
         with pytest.raises(ValueError):adapter.parse(None,bad)
 
 

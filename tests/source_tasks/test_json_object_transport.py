@@ -20,15 +20,25 @@ def fixture():
     return data, schema, answer
 
 
-def test_object_mode_rejects_fences_trailing_prose_multiple_values_and_duplicate_keys():
+def test_object_mode_rejects_trailing_prose_multiple_values_and_duplicate_keys():
     _, schema, answer = fixture()
     adapter = ObjectContractAdapter(schema)
     raw = json.dumps(answer)
     assert adapter.parse(None, raw) == answer
-    for invalid in ('```json\n' + raw + '\n```', raw + '\nExplanation.', raw + raw,
-                    '{"request_id":"a","request_id":"b"}'):
+    for invalid in (raw + '\nExplanation.', raw + raw, '{"request_id":"a","request_id":"b"}',
+                    'Answer:\n```json\n' + raw + '\n```', '```json\n' + raw + '\n```\nExplanation.',
+                    '```json\n' + raw + raw + '\n```'):
         with pytest.raises(ValueError):
             adapter.parse(None, invalid)
+
+
+def test_object_mode_accepts_one_whole_reply_fence_and_still_checks_the_schema():
+    data, schema, answer = fixture()
+    adapter = ObjectContractAdapter(schema)
+    raw = json.dumps(answer, indent=2)
+    assert adapter.parse(None, '```json\n' + raw + '\n```') == answer
+    with pytest.raises(Exception):
+        adapter.parse(None, '```json\n' + json.dumps({**answer, 'request_id': 'wrong'}) + '\n```')
 
 
 def test_object_mode_checks_original_schema_before_any_wire_decoding():
