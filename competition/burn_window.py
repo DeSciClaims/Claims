@@ -1,4 +1,4 @@
-"""A bounded, restart-safe base-burn override after one signed round result.
+"""A restart-safe base-burn override after one signed round result.
 
 The signed allocation still determines recipients and vacant reward slots.
 This operator-configured window changes only the size of the miner pool.
@@ -29,7 +29,7 @@ class BurnWindowPolicy:
     netuid: int
     trigger_round_id: str
     base_burn_fraction: float
-    duration_seconds: int
+    duration_seconds: int | None
     wait_for_trigger: bool
 
     def __post_init__(self):
@@ -41,8 +41,9 @@ class BurnWindowPolicy:
                 or type(self.base_burn_fraction) not in {float, int}
                 or not math.isfinite(self.base_burn_fraction)
                 or not 0 <= self.base_burn_fraction < 1
-                or type(self.duration_seconds) is not int
-                or not 1 <= self.duration_seconds <= 90 * 86400
+                or (self.duration_seconds is not None and
+                    (type(self.duration_seconds) is not int
+                     or not 1 <= self.duration_seconds <= 90 * 86400))
                 or type(self.wait_for_trigger) is not bool):
             raise ValueError('Invalid burn window policy')
 
@@ -67,7 +68,12 @@ class BurnWindowPolicy:
         triggered = utc(value['triggered_at'])
         if value['started_at'] is None and value['expires_at'] is None:
             return
-        start, end = utc(value['started_at']), utc(value['expires_at'])
+        start = utc(value['started_at'])
+        if self.duration_seconds is None:
+            if start < triggered or value['expires_at'] is not None:
+                raise ValueError('Open-ended burn hold must have no expiry')
+            return
+        end = utc(value['expires_at'])
         if start < triggered or end - start != timedelta(seconds=self.duration_seconds):
             raise ValueError('Burn window start or expiry changed')
 
@@ -84,7 +90,8 @@ class BurnWindowPolicy:
             return value
         start = max(utc(accepted_at), utc(value['triggered_at']))
         return {**value, 'started_at': start.isoformat(),
-                'expires_at': (start + timedelta(seconds=self.duration_seconds)).isoformat()}
+                'expires_at': ((start + timedelta(seconds=self.duration_seconds)).isoformat()
+                               if self.duration_seconds is not None else None)}
 
     def report(self, value, now):
         if value is None:
@@ -96,7 +103,8 @@ class BurnWindowPolicy:
             else:
                 if utc(now) < utc(value['started_at']):
                     raise ValueError('Clock precedes persisted burn window start')
-                phase = 'active' if utc(now) < utc(value['expires_at']) else 'expired'
+                phase = ('active' if value['expires_at'] is None or
+                         utc(now) < utc(value['expires_at']) else 'expired')
         return dict(policy_sha256=self.digest, trigger_round_id=self.trigger_round_id,
             phase=phase, base_burn_fraction=self.base_burn_fraction,
             duration_seconds=self.duration_seconds,

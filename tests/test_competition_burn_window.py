@@ -9,7 +9,7 @@ import urllib.error
 import pytest
 
 from competition.burn_window import BurnWindowPolicy
-from competition.publication import sign_publication
+from competition.publication import canonical_sha256, sign_publication
 from competition.weight_heartbeat import WeeklyWeightHeartbeat, fetch_round_publication, project_weekly_weights
 from competition.weights import BASE_BURN, BURN_POLICY
 from test_competition_weight_transition import setup, competition_receipt
@@ -115,6 +115,51 @@ def test_mainnet_keeps_current_signed_weights_until_exact_round_publishes(tmp_pa
     assert after['weights'][3] == pytest.approx(.7*.6212)
     assert after['burn_window']['started_at'] == clock[0].isoformat()
     assert after['burn_window']['expires_at'] == (clock[0]+timedelta(days=14)).isoformat()
+
+
+def test_open_ended_hold_survives_old_cutoff_restart_and_next_winner(tmp_path):
+    signer, clock, chain, fetch, _, make = configured(tmp_path)
+    hold = policy(duration_seconds=None)
+    first = make(burn_window=hold).step()
+    assert first['status'] == 'submitted'
+    assert first['burn_window']['expires_at'] is None
+    started = first['burn_window']['started_at']
+    clock[0] += timedelta(days=15)
+    chain.block += 1000
+    fetch[0] = pool_receipt(signer, chain, round_id='next-mainnet-round', order=1_800_000_001)
+    result = make(burn_window=hold).step()
+    assert result['status'] == 'submitted'
+    assert result['round_id'] == 'next-mainnet-round'
+    assert result['burn_window']['phase'] == 'active'
+    assert result['burn_window']['started_at'] == started
+    assert result['burn_window']['expires_at'] is None
+    assert result['weights'] == pytest.approx(first['weights'])
+
+
+def test_owner_migration_to_hold_preserves_submission_history(tmp_path):
+    _, clock, chain, _, _, make = configured(tmp_path)
+    first = make().step()
+    path = tmp_path/'receipt.json.state.json'
+    state = json.loads(path.read_text())
+    before = copy.deepcopy(state)
+    hold = policy(duration_seconds=None)
+    state['burn_window'].update(policy_sha256=hold.digest, expires_at=None)
+    state['allocation_id'] = canonical_sha256({
+        'receipt_sha256': state['latest_competition_receipt_sha256'],
+        'burn_window_policy_sha256': hold.digest, 'base_burn_fraction': .3788})
+    hold.validate_state(state['burn_window'])
+    path.write_text(json.dumps(state))
+    report = make(burn_window=hold).step(audit_only=True)
+    assert report['weights'] == pytest.approx(first['weights'])
+    assert json.loads(path.read_text()) == state
+    assert {k:v for k,v in state.items() if k not in {'burn_window','allocation_id'}} == {
+        k:v for k,v in before.items() if k not in {'burn_window','allocation_id'}}
+    assert make(burn_window=hold).step()['status'] == 'waiting_for_interval'
+    assert len(chain.calls) == 1
+    invalid = copy.deepcopy(state['burn_window'])
+    invalid['expires_at'] = (clock[0]+timedelta(days=14)).isoformat()
+    with pytest.raises(ValueError, match='must have no expiry'):
+        hold.validate_state(invalid)
 
 
 def test_failed_submission_does_not_start_or_consume_window(tmp_path):

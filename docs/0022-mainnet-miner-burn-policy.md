@@ -2,6 +2,15 @@
 
 Effective for the validator's new weight submissions from 12 November 2026.
 
+On 10 December, the owner removed the automatic 12 December expiry of the
+**37.88% base-burn override** to cover one additional mainnet round. Its public
+operator policy uses `duration_seconds: null`: the override continues until an
+explicit owner-approved policy change after that round. The original trigger,
+start time, signed results and accepted submission history remain intact.
+Vacant runner-up slots still burn their shares; 37.88% is the base burn, not
+necessarily the total burn. A timed policy still requires a positive duration
+and retains its automatic expiry behavior.
+
 The validator directs **87.5758%** of its weight vector to subnet owner UID 0, which is configured for burn. The remaining **12.4242%** is allocated to miner hotkeys. This changes weights, not Silver scores or the subnet's owner/validator/miner emission split.
 
 Until the first weekly competition result is published, the validator uses the last signed extraction allocation as its carry-forward. It removes the former operator share, preserves the relative shares of the miner recipients, and scales those shares into the 12.4242% miner pool. A miner hotkey that is no longer registered burns its share.
