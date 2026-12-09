@@ -48,6 +48,8 @@ def main(argv=None, *, request_gate=None):
     p.add_argument('--hermes-python')
     p.add_argument('--model', action='append', default=[], metavar='ROLE=MODEL',
                    help='Freeze an approved model override; repeat for different roles')
+    p.add_argument('--request-timeout-seconds',type=int,choices=[120,150],default=120,
+                   help='Frozen per-request judge deadline; 150 only when the owner approves it for the round')
     p.add_argument('--env-file',type=Path)
     p.add_argument('--diagnostic-profiles',type=Path)
     p.add_argument('--sampling-secret-file',type=Path)
@@ -119,7 +121,7 @@ def main(argv=None, *, request_gate=None):
         if budgeted:execution['budgeted_validation']=budgeted
         settings,ref=freeze_settings(store,route_snapshots=header['snapshots'],models=models,diagnostic_profiles=profiles,
             harness=args.harness,hermes_python=args.hermes_python,sealed_evaluation_timeout_seconds=7200,
-            execution_policy=execution)
+            execution_policy=execution,request_timeout_seconds=args.request_timeout_seconds)
         policy=sha(canonical({'settings':ref,'input_bundle_sha256':sha(args.bundle.read_bytes()),'harness':args.harness}))
         _json(frozen,{'settings':ref.model_dump(mode='json'),'policy_sha256':policy,'harness':args.harness,
                       'bundle_sha256':sha(args.bundle.read_bytes()),

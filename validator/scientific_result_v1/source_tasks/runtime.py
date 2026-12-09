@@ -7,6 +7,34 @@ from ..runtime import DspyRuntime
 from ..runtime_support import JSONStageAdapter
 
 
+CACHE_LAYOUT = 'x-claims-cache-layout'
+CACHE_STATIC = ('original_operation', 'case_instructions', 'budgeted_wire_format', 'budgeted_response_format')
+
+
+def cache_layout(payload):
+    """Same request, reordered so calls that share content share a long prompt prefix.
+
+    Providers cache the longest common prefix of the prompt. Static instructions
+    come first, then shared source anchors, then shared values (largest first:
+    the extraction JSON or chunk excerpts); per-case data follows. Returns the
+    reordered payload and the leading shared block (None when there is none).
+    """
+    ordered = {k: payload[k] for k in CACHE_STATIC if k in payload}
+    lead = None
+    anchors = payload.get('shared_source_anchors')
+    if anchors is not None:
+        ordered['shared_source_anchors'] = anchors
+        if anchors: lead = anchors
+    values = payload.get('shared_values')
+    if values is not None:
+        size = {k: len(json.dumps(v, ensure_ascii=False, separators=(',', ':'))) for k, v in values.items()}
+        keys = sorted(values, key=lambda k: (-size[k], k))
+        ordered['shared_values'] = {k: values[k] for k in keys}
+        if lead is None and keys: lead = {keys[0]: values[keys[0]]}
+    ordered.update((k, v) for k, v in payload.items() if k not in ordered)
+    return ordered, lead
+
+
 def generation_contract(schema):
     """Shorten model-facing pointer syntax; keep the canonical whitelist intact.
 
@@ -14,18 +42,30 @@ def generation_contract(schema):
     decoding or scientific assessment. No missing alias, pointer or verdict is
     filled. Only redundant enumerations of JSON paths already present in the
     supplied original data are removed from generation instructions.
+
+    A SOURCE_CONTEXT whitelist excludes complete component roots (only their
+    original properties are citable). That exclusion is invisible once the
+    enum is removed, and judges then cited the component ids listed in the
+    case; the description states it instead. The local marker never reaches
+    a provider, whether or not compaction is enabled.
     """
-    if not schema.get('x-claims-compact-pointer-generation'):return schema
-    if not schema.get('x-claims-case-map'):raise ValueError('Per-case validation required')
+    from .case_contracts import PROPERTIES_ONLY
+    compact=bool(schema.get('x-claims-compact-pointer-generation'))
+    if not compact and CACHE_LAYOUT not in schema and PROPERTIES_ONLY not in json.dumps(schema):return schema
+    if compact and not schema.get('x-claims-case-map'):raise ValueError('Per-case validation required')
     from copy import deepcopy
-    result=deepcopy(schema);result.pop('x-claims-compact-pointer-generation',None)
+    result=deepcopy(schema);result.pop('x-claims-compact-pointer-generation',None);result.pop(CACHE_LAYOUT,None)
     def visit(node):
         if isinstance(node,dict):
             pointer=node.get('properties',{}).get('pointer')
-            if isinstance(pointer,dict) and len(pointer.get('enum',[]))>64:
-                pointer.pop('enum')
-                pointer.update(type='string',pattern=r'^/(?:[^~/]|~[01])*(?:/(?:[^~/]|~[01])*)*$',
-                    description='Select an exact original data path permitted by this case. The full local whitelist rejects absent properties and any root the case does not permit.')
+            if isinstance(pointer,dict):
+                properties_only=pointer.pop(PROPERTIES_ONLY,False)
+                if compact and len(pointer.get('enum',[]))>64:
+                    pointer.pop('enum')
+                    pointer.update(type='string',pattern=r'^/(?:[^~/]|~[01])*(?:/(?:[^~/]|~[01])*)*$',
+                        description='Select an exact original data path permitted by this case. The full local whitelist rejects absent properties and any root the case does not permit.'
+                        +(' This case cites original properties only: never cite a component id from inspection_component_ids or candidate_hints by itself; cite the path of the original property inside it that holds the matching value.'
+                          if properties_only else ''))
             for child in node.values():visit(child)
         elif isinstance(node,list):
             for child in node:visit(child)
@@ -53,13 +93,22 @@ class StrictAdapter(JSONStageAdapter):
     def __init__(self, schema):
         super().__init__()
         self.schema = schema
+        self.session_id = None
 
     def format(self, signature, demos, inputs):
         # DSPy still gets the full schema to construct its typed outputs. The
         # provider gets that schema once, through response_format, rather than
         # another complete copy embedded in its user message.
         payload = {k: v for k, v in inputs['stage_request'].items() if k != 'stage_schema'}
+        lead = None
+        if self.schema.get(CACHE_LAYOUT): payload, lead = cache_layout(payload)
         messages = super().format(signature, demos, {'stage_request': payload})
+        if lead is not None:
+            # Requests that lead with the same shared block stay on one provider (its cache).
+            import hashlib
+            system = messages[0]['content'] if isinstance(messages[0]['content'], str) else ''
+            digest = hashlib.sha256((system + json.dumps(lead, sort_keys=True, ensure_ascii=False)).encode()).hexdigest()
+            self.session_id = 'claims-' + digest[:40]
         text = json.dumps({k: v for k, v in payload.items() if k != 'source_images'},
                           ensure_ascii=False, separators=(',', ':'))
         if isinstance(messages[1]['content'], str):
@@ -118,6 +167,7 @@ class StrictAdapter(JSONStageAdapter):
             **{
                 **lm_kwargs,
                 "response_format": self.response_format(),
+                **({"session_id": self.session_id} if self.session_id else {}),
             },
         )
         return [
@@ -134,8 +184,11 @@ class BudgetedObjectAdapter(StrictAdapter):
     def format(self,signature,demos,inputs):
         messages=super().format(signature,demos,inputs)
         contract={k:v for k,v in generation_contract(self.schema).items() if k!='x-claims-budgeted-json-object'}
-        text=json.dumps(dict(canonical_response_contract=contract,
-            request=json.loads(messages[1]['content'])),ensure_ascii=False,separators=(',',':'))
+        request=json.loads(messages[1]['content'])
+        # Shared content first for prompt caching; the case-specific contract after it.
+        body=dict(request=request,canonical_response_contract=contract) if self.schema.get(CACHE_LAYOUT) else dict(
+            canonical_response_contract=contract,request=request)
+        text=json.dumps(body,ensure_ascii=False,separators=(',',':'))
         messages[1]['content']=text
         return messages
 
@@ -192,7 +245,57 @@ class SourceContractAdapter(StrictAdapter):
         return result
 
 
+class ReferenceHandleAdapter(StrictAdapter):
+    """Case-keyed batches whose JSON output refs travel as handles + quotes.
+
+    The canonical batch schema is kept for parsing and local validation; the
+    provider sees only the handle contract (as response_format, or as text in
+    JSON-object mode). See reference_handles for the decoding rules.
+    """
+    def __init__(self, schema, model=None):
+        super().__init__(schema)
+        self.object_mode = bool(schema.get('x-claims-budgeted-json-object')) or (
+            model is not None and model.removeprefix('openrouter/') == 'deepseek/deepseek-v4-flash-0731')
+        self.codec = None
+
+    def _codec(self, payload):
+        from .reference_handles import ReferenceCodec
+        if self.codec is None:
+            self.codec = ReferenceCodec(self.schema, payload)
+        return self.codec
+
+    def format(self, signature, demos, inputs):
+        from .reference_handles import INSTRUCTIONS
+        messages = super().format(signature, demos, inputs)
+        if not isinstance(messages[0]['content'], str) or not isinstance(messages[1]['content'], str):
+            raise ValueError('Reference handles require text-only judge requests')
+        codec = self._codec(inputs['stage_request'])
+        messages[0]['content'] += INSTRUCTIONS
+        request = json.loads(messages[1]['content'])
+        request['response_handles'] = codec.display()
+        if not self.object_mode: body = request
+        elif self.schema.get(CACHE_LAYOUT): body = dict(request=request, canonical_response_contract=codec.schema)
+        else: body = dict(canonical_response_contract=codec.schema, request=request)
+        messages[1]['content'] = json.dumps(body, ensure_ascii=False, separators=(',', ':'))
+        return messages
+
+    def response_format(self):
+        if self.object_mode: return {'type': 'json_object'}
+        if self.codec is None: raise ValueError('Reference handle contract requires the batch payload')
+        return {'type': 'json_schema', 'json_schema': {
+            'name': 'claims_reference_handles', 'strict': True, 'schema': self.codec.schema}}
+
+    def parse(self, signature, completion):
+        from ..sources import strict_json
+        if self.codec is None: raise ValueError('Reference handle answer without its request')
+        if not isinstance(completion, str): raise ValueError('Provider returned no JSON text')
+        decoded = self.codec.decode(keyed_envelope(strict_json(completion)))
+        return super().parse(signature, json.dumps(decoded, ensure_ascii=False))
+
+
 def source_adapter(schema, model=None):
+    if schema.get('x-claims-reference-handles') and schema.get('x-claims-case-map'):
+        return ReferenceHandleAdapter(schema, model)
     if model is not None and model.removeprefix('openrouter/') == 'deepseek/deepseek-v4-flash-0731':
         return ObjectContractAdapter(schema)
     if schema.get('x-claims-budgeted-json-object'):
@@ -220,6 +323,8 @@ def provider_request(instructions, payload, route, *, reasoning_effort=None,diag
             'response_format': adapter.response_format(),
             'top_p': 1, 'n': 1, 'tools': [], 'tool_choice': 'none',
             'provider': {'require_parameters': True, 'allow_fallbacks': True}}
+    if getattr(adapter, 'session_id', None):
+        wire['session_id'] = adapter.session_id
     if reasoning_effort is not None:
         wire['reasoning'] = {'effort': reasoning_effort, 'exclude': True}
     if diagnostic_policy:
@@ -260,8 +365,8 @@ class SourceTaskRuntime(DspyRuntime):
     def __post_init__(self):
         if (
             self.max_tokens != 16384
-            or self.timeout != 120
-            or self.request_deadline != 120
+            or self.timeout not in {120, 150}
+            or self.request_deadline != self.timeout
             or self.transport_retries != 0
             or self.temperature != 0
         ):

@@ -1,3 +1,10 @@
+> **Owner-approved request-timeout amendment, 8 December 2026:** a round may
+> freeze a 150-second per-request model timeout (`request_timeout_seconds=150`)
+> instead of 120 seconds for its DSPy judge routes. The value is fixed in the
+> frozen route settings before intake and never changed during a round; the
+> two-attempt maximum, generation deadlines and all other parameters are unchanged.
+> Rounds frozen with 120 seconds keep it.
+
 > **Owner-approved judging amendment, 4 December 2026:** a frozen runtime control
 > `judging_deadline_policy: unbounded_v1` removes the overall validator judging
 > deadline, including paper/submission queue waiting and source-review work.
@@ -899,7 +906,7 @@ Provide atomic `append_common_replacement(round_id,stage,exclusion_receipt,expec
 
 `ComparisonPlan` binds stage roles and an output-independent `SourceGridManifest` with initial paper IDs, committed order and append-only replacements. Active membership is all initial and replacement paper IDs minus all recorded excluded IDs. Late results for an excluded paper never restore it to the denominator. Plans are ready before pipeline outputs; each paper's Silver independently binds its own sealed pool. There is no stage-wide extraction barrier or deadline delay while other papers finish.
 
-Dispatch independent ready work without idle serialization, using bounded queues and shared concurrency controls: at most 16 global model requests, four case workers per paper and four independent primary requests for a source task. Preserve task dependencies, request order within an operation and common-revision coherence. Four requests are four separate model contexts. Prioritize ready work for sealed papers by earliest unchanged evaluation deadline, then paper/task/output identity; source preparation uses remaining capacity. Queue time counts toward the active generation’s 1,800-second deadline under §6.4; recovery, caching and batching never restart that generation’s clock. Keep the 120-second request timeout. Do not use deferred bulk execution whose completion cannot meet these limits.
+Dispatch independent ready work without idle serialization, using bounded queues and shared concurrency controls: at most 16 global model requests, four case workers per paper and four independent primary requests for a source task. Preserve task dependencies, request order within an operation and common-revision coherence. Four requests are four separate model contexts. Prioritize ready work for sealed papers by earliest unchanged evaluation deadline, then paper/task/output identity; source preparation uses remaining capacity. Queue time counts toward the active generation’s 1,800-second deadline under §6.4; recovery, caching and batching never restart that generation’s clock. Keep the frozen request timeout (120 seconds, or 150 seconds when the owner froze it for the round). Do not use deferred bulk execution whose completion cannot meet these limits.
 
 Initial plan/grid revisions are zero, without a parent or replacement history, and the fallback flag is false. Each subsequent plan binds its exact predecessor and increments the plan revision by one; protocol, round, stage and reference identity remain unchanged. Replacement increments the grid revision once, retains roles/fallback flag, and appends exactly one validated replacement entry. Fallback preserves the exact grid and challenger roles while selecting the sealed reference as baseline and setting its once-only flag. Plan and loaded-grid protocol/round/stage/revision must agree.
 
@@ -963,7 +970,7 @@ These values are fixed for `claims-source-task-v1`. Freeze them before intake an
 | `max_table_layout_split_depth` | `8`; deterministic region subdivision is separate from provider-error retry. |
 | `structured_packet_tokens_per_shard` | `64000`; preserve joint dependencies and all original assertions (§4). |
 | `technical_retries` | `1` per technical failure sequence, using the same immutable request payload; then common hold. |
-| Model call parameters | `temperature=0`, `top_p=1`, `n=1`, `max_output_tokens=16384`, `request_timeout_seconds=120`, `tools=[]`, `tool_choice="none"`. Unsupported fixed parameters block configuration. |
+| Model call parameters | `temperature=0`, `top_p=1`, `n=1`, `max_output_tokens=16384`, `request_timeout_seconds=120` (or an owner-frozen `150`), `tools=[]`, `tool_choice="none"`. Unsupported fixed parameters block configuration. |
 | `primary_independent_requests_per_batch` | `4` concurrent primary requests for a source task; one pipeline per request. |
 | `max_global_inflight_requests`, `max_case_workers` | `16` global requests, `4` case workers per paper, with bounded backpressure. |
 | `sealed_evaluation_timeout_seconds` | `1800` per scientific generation: the initial generation starts at sealing that paper's output pool; an authorized post-freeze correction/fallback starts at durable activation under §6.4. Recovery never resets an active deadline. No stage-wide output barrier; source preparation is measured separately. Expiration produces common `HOLD_EVALUATOR`. |
@@ -2280,7 +2287,7 @@ class ModelRoute(Closed):
     top_p: Annotated[Literal[1] | None, BeforeValidator(exact_optional_int)]
     n: Annotated[Literal[1] | None, BeforeValidator(exact_optional_int)]
     max_output_tokens: Literal[16384, 32768, 65536]
-    request_timeout_seconds: Literal[120, 600, 7200]
+    request_timeout_seconds: Literal[120, 150, 600, 7200]
     provider_parameters: FileRef
 
 

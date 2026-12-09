@@ -1190,7 +1190,7 @@ class ModelRoute(Closed):
     top_p: Annotated[Literal[1] | None, BeforeValidator(exact_optional_int)]
     n: Annotated[Literal[1] | None, BeforeValidator(exact_optional_int)]
     max_output_tokens: Literal[16384, 32768, 65536]
-    request_timeout_seconds: Literal[120, 600, 7200]
+    request_timeout_seconds: Literal[120, 150, 600, 7200]
     provider_parameters: FileRef
 
 

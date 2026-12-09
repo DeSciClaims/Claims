@@ -148,6 +148,7 @@ class CompetitionControllerInputs:
     identity_preparer: Callable[[str], dict] | None = None
     consensus_runner: Any = None
     rules_revision: int = 1
+    process_paper_scorer: Callable[..., dict] | None = None
 
     def close(self) -> None:
         close = getattr(getattr(self.archive, "subtensor", None), "close", None)

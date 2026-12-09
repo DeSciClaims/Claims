@@ -173,7 +173,9 @@ def create_scientific_policy(row,backend,configuration):
         for role,route in routes.items():
             key=os.environ.get('CLAIMS_SCIENTIFIC_'+role+'_API_KEY') or os.environ.get('OPENROUTER_API_KEY')
             if not key:raise ValueError('Scientific judge API key missing for '+role)
-            runtimes[role]=SourceTaskRuntime(model=route.model,api_key=key,api_base=params[role].api_base,max_tokens=route.max_output_tokens,reasoning_effort=params[role].reasoning_effort,provider_preferences=preferences[role])
+            runtimes[role]=SourceTaskRuntime(model=route.model,api_key=key,api_base=params[role].api_base,max_tokens=route.max_output_tokens,
+                timeout=route.request_timeout_seconds,request_deadline=route.request_timeout_seconds,
+                reasoning_effort=params[role].reasoning_effort,provider_preferences=preferences[role])
         budget_policy=spec.get('recovery',{}).get('request_budget')
         if budget_policy is not None:
             from validator.scientific_result_v1.source_tasks.billing import (

@@ -100,3 +100,40 @@ class LiteralDocument:
             (p, self.resolve(p))
             for p in sorted(self.spans, key=lambda s: s.encode("utf-8"))
         ]
+
+
+class ExcerptDocument:
+    """Original subtrees of one document, addressed by their absolute pointers.
+
+    Each excerpt is the exact original literal of the subtree at its pointer,
+    so spans, literals and values are those of the complete document.
+    """
+    def __init__(self, excerpts):
+        self.parts = {}
+        self.spans = {}
+        for root in sorted(excerpts, key=lambda s: s.encode("utf-8")):
+            if any(root == other or root.startswith(other + "/") or other.startswith(root + "/") for other in self.parts):
+                raise ValueError("Overlapping original excerpts")
+            document = LiteralDocument(excerpts[root].encode("utf-8"))
+            self.parts[root] = document
+            for suffix in document.spans:
+                self.spans[root + suffix] = (root, suffix)
+
+    def literal(self, pointer):
+        root, suffix = self.spans[pointer]
+        return self.parts[root].literal(suffix)
+
+    def resolve(self, pointer):
+        if pointer not in self.spans:
+            raise ValueError("Unknown original JSON pointer")
+        root, suffix = self.spans[pointer]
+        return self.parts[root].resolve(suffix) if suffix else self.parts[root].value
+
+
+def scan_document(data):
+    """The original JSON a matching case shows: the complete document or a chunk of it."""
+    if data.get("scan_scope") == "COMPLETE_ORIGINAL_JSON" and isinstance(data.get("original_extraction_json"), str):
+        return LiteralDocument(data["original_extraction_json"].encode("utf-8"))
+    if data.get("scan_scope") == "ORIGINAL_JSON_CHUNK" and isinstance(data.get("original_json_excerpts"), dict):
+        return ExcerptDocument(data["original_json_excerpts"])
+    return None

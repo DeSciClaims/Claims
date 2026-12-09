@@ -133,6 +133,34 @@ def test_retry_feedback_names_the_bad_value_without_the_allowed_list():
     assert case_feedback(ValueError('Batch omitted this case; other cases remain usable'))['reason'].startswith('Batch omitted')
 
 
+def _pointer_failure(cited, allowed):
+    schema = {'type': 'object', 'properties': {'matches': {'type': 'array', 'items': {'type': 'object',
+              'properties': {'pointer': {'type': 'string', 'enum': allowed}}}}}}
+    with pytest.raises(jsonschema.ValidationError) as caught:
+        jsonschema.validate({'matches': [{'pointer': cited}]}, schema)
+    return caught.value
+
+
+def test_retry_feedback_for_an_excluded_component_root_lists_its_properties():
+    from validator.scientific_result_v1.source_tasks.budgeted_batches import case_feedback
+    allowed = ['/shared_context/4/fields/2/value', '/shared_context/4/fields/2/unit', '/shared_context/4/fields/2/value/0',
+               *[f'/shared_context/{i}/fields/0/value' for i in range(300)]]
+    reason = case_feedback(_pointer_failure('/shared_context/4/fields/2', allowed))['reason']
+    assert 'complete component' in reason and 'cite pointers of objects supplied' not in reason
+    assert '"/shared_context/4/fields/2/unit"' in reason and '"/shared_context/4/fields/2/value"' in reason
+    assert '/shared_context/5/' not in reason and len(reason) < 700
+
+
+def test_retry_feedback_for_an_invented_sub_path_lists_real_paths_of_that_object_only():
+    from validator.scientific_result_v1.source_tasks.budgeted_batches import case_feedback
+    allowed = ['/results/3', '/results/3/fields/0/value', '/results/3/fields/1/value', '/results/7/fields/0/value']
+    reason = case_feedback(_pointer_failure('/results/3/fields/0/value/r02/cells/c06', allowed))['reason']
+    assert 'not a path' in reason and '"/results/3/fields/0/value"' in reason and '/results/7' not in reason
+    # Never suggests other top-level objects when the cited object is not supplied at all.
+    reason = case_feedback(_pointer_failure('/results/9/fields/0', allowed))['reason']
+    assert '/results/3' not in reason and '/results/7' not in reason and 'another case' in reason
+
+
 def test_failed_resend_keeps_the_original_rejection_and_costs_one_call(tmp_path, monkeypatch):
     from tests.source_tasks.test_budgeted_validation import optimized, request, wire
     _, _, ops = optimized(tmp_path, monkeypatch); calls = []

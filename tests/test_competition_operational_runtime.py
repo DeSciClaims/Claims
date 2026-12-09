@@ -63,3 +63,15 @@ def test_record_requires_pinned_hash_and_safe_permissions(tmp_path,monkeypatch):
     with pytest.raises(ValueError,match='hash mismatch'):runtime.active(row)
     path.chmod(0o666)
     with pytest.raises(ValueError,match='Unsafe'):runtime.active(row)
+
+
+def test_process_mode_is_opt_in_hash_pinned_and_bounded(tmp_path,monkeypatch):
+    row,_,value,save,_=setup(tmp_path,monkeypatch)
+    assert 'scoring_processes'not in runtime.active(row)['runtime_settings']
+    value['runtime_settings']['scoring_processes']=4;save(value)
+    assert runtime.active(row)['runtime_settings']['scoring_processes']==4
+    for count in (0,9,True):
+        value['runtime_settings']['scoring_processes']=count;save(value)
+        with pytest.raises(ValueError):runtime.active(row)
+    value['runtime_settings'].update(scoring_processes=4,scoring_max_workers=3);save(value)
+    with pytest.raises(ValueError,match='scheduling capacity'):runtime.active(row)

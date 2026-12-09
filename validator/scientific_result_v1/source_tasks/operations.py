@@ -291,6 +291,10 @@ class Operations:
         schema = compact_schema(response_schema(response_type,data))
         if operation=='budgeted_structured_batch' and schema.get('x-claims-case-map') and (getattr(self,'budgeted_profile',None) or {}).get('generation_pointer_contract'):
             schema['x-claims-compact-pointer-generation']=True
+        if operation=='budgeted_structured_batch' and schema.get('x-claims-case-map') and (getattr(self,'budgeted_profile',None) or {}).get('reference_handles'):
+            schema['x-claims-reference-handles']=True
+        if operation=='budgeted_structured_batch' and (getattr(self,'budgeted_profile',None) or {}).get('prompt_cache_layout'):
+            schema['x-claims-cache-layout']=True
         route = self.routes[role]
         request = {
             "role": role,

@@ -12,13 +12,14 @@ from validator.scientific_result_v1.source_tasks.store import Store,canonical,sh
 from validator.scientific_result_v1.source_tasks.packages import SCHEMA_HASH
 
 
-def activated(tmp_path,monkeypatch):
+def activated(tmp_path,monkeypatch,request_timeout_seconds=120):
     store=Store(tmp_path/'store');launch,basis=launch_fixture()
     launch['basis_assessment']=store.put(basis).model_dump(mode='json')
     snapshots={m:{'id':m,'architecture':{'input_modalities':['text']},'endpoints':[dict(provider_name='fixture',supported_parameters=['structured_outputs'],
         context_length=262144,max_completion_tokens=32768)]} for m in set(MODELS.values())}
     settings,ref=freeze_settings(store,route_snapshots=snapshots,execution_policy={
-        'mode':'experimental_mainnet_launch','budgeted_validation':dict(PROFILE)},sealed_evaluation_timeout_seconds=7200)
+        'mode':'experimental_mainnet_launch','budgeted_validation':dict(PROFILE)},sealed_evaluation_timeout_seconds=7200,
+        request_timeout_seconds=request_timeout_seconds)
     spec=dict(protocol_id='claims-source-task-v1',schema_sha256=SCHEMA_HASH,source_scope_policy='supplied_sources_only',
         organization_score=False,canonical_organization=False,winner_selection='silver_tiebreak',mode='production',
         settings=ref.model_dump(mode='json'),settings_sha256=sha(canonical(settings)),
@@ -47,6 +48,15 @@ def test_mainnet_optimized_mode_has_real_shared_limit_and_no_decision_api(tmp_pa
     for stage in ['prescreen','screen','final']:
         with pytest.raises(ReachedScientificPool):replacement.evaluate_for_stage(stage)(stage=stage,paper_id='paper')
     assert 'decision_routing' not in config
+
+
+def test_production_runtimes_use_the_frozen_request_timeout(tmp_path,monkeypatch):
+    for seconds in (120,150):
+        row,config=activated(tmp_path/str(seconds),monkeypatch,request_timeout_seconds=seconds)
+        policy=factory.create_scientific_policy(row,object(),config)
+        ops=policy.evaluate_pool.operations_for_paper('round_mainnet','prescreen','paper',row['configuration_sha256'])
+        assert {(r.timeout,r.request_deadline) for r in ops.runtimes.values()}=={(seconds,seconds)}
+        assert {r.request_timeout_seconds for r in ops.routes.values()}=={seconds}
 
 
 def test_optimized_profile_must_be_publicly_advertised(tmp_path,monkeypatch):

@@ -39,9 +39,29 @@ PROFILE = {**V11_PROFILE, 'kind':'claims_budgeted_validation_diagnostic_v12',
 
 PRODUCTION_PROFILE = {**PROFILE, 'kind':'claims_scientific_validation_v1', 'competition_eligible':True}
 
+# Diagnostic only: output references as case-local handles + verbatim quote
+# (reference_handles.py). Not for production: judges returned fewer valid answers with it.
+HANDLES_PROFILE = {**PROFILE, 'kind':'claims_budgeted_validation_diagnostic_v13',
+                   'reference_handles':'component_property_quote_v1'}
+
+# Next-round candidate: scans in bounded chunks of the complete original JSON,
+# best-ranked first, stopping once every requirement has a positive witness
+# (absence still needs every chunk), batches capped by input size so chunks stay
+# small. Reference handles are excluded (fewer valid judge answers). The
+# prompt-cache layout (prompt_cache_layout) is excluded too: reordering the
+# request changed judges' table-identity answers.
+CHUNKED_PROFILE = {**PROFILE, 'kind':'claims_budgeted_validation_diagnostic_v14',
+                   'matching_representation':'complete_original_json_in_bounded_chunks_v1',
+                   'scan_chunk_bytes':200_000,'batch_input_target_bytes':250_000,
+                   'scan_chunk_early_stop':'ranked_waves_positive_witness_v1'}
+
+# Next-round production: the v14 settings, competition-eligible. The current
+# round keeps PRODUCTION_PROFILE; a round opts in by freezing this profile.
+PRODUCTION_V2_PROFILE = {**CHUNKED_PROFILE, 'kind':'claims_scientific_validation_v2', 'competition_eligible':True}
+
 
 def profile(value):
-    if value not in (PRODUCTION_PROFILE, PROFILE, V11_PROFILE, V10_PROFILE, V9_PROFILE, LEGACY_PROFILE):
+    if value not in (PRODUCTION_V2_PROFILE, CHUNKED_PROFILE, HANDLES_PROFILE, PRODUCTION_PROFILE, PROFILE, V11_PROFILE, V10_PROFILE, V9_PROFILE, LEGACY_PROFILE):
         raise ValueError('Unknown budgeted validation diagnostic profile')
     return dict(value)
 
@@ -118,6 +138,11 @@ def match(index, task, ops, evidence, role):
                 'after inspecting the complete original JSON and closure views; otherwise return '
                 'LOOKUP_UNRESOLVED. Never invent a match. Absence may be stated only after the complete search.'))
         route=ops.routes[role]
+        limit=ops.budgeted_profile.get('scan_chunk_bytes')
+        if limit:
+            from .scan_chunks import whole_size, chunked_match
+            if whole_size(index)>limit:
+                return chunked_match(index,task,ops,role,keys,data['required_requirement_ids'],limit)
         # Conservative planning overhead; dispatch still counts the actual DSPy
         # request/schema and rejects anything outside the frozen model capacity.
         if ops.tokenizers[role](canonical(full).decode())+16384+route.max_output_tokens<=route.context_window_tokens:

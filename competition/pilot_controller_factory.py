@@ -347,10 +347,20 @@ def create_controller_inputs(row: Mapping[str, Any], backend: Any) -> Competitio
         expected_pool_sha256=row.get("paper_pool_sha256"),
     )
     packages = CompetitionPackageResolver(backend, storage, baseline, reference)
+    process_paper_scorer = None
     if configuration.get("scientific_scoring",{}).get("protocol_id")=="claims-source-task-v1":
         from .scientific_factory import create_scientific_policy
         policy=create_scientific_policy(row,backend,configuration)
         judge_usage_capture=JudgeUsageCapture()
+        from .operational_runtime import active
+        deployment=active(row)
+        processes=deployment['runtime_settings'].get('scoring_processes') if deployment else None
+        if processes is not None:
+            from .scientific_processes import ScientificPaperProcesses
+            process_paper_scorer=ScientificPaperProcesses(round_id=round_id,
+                configuration_sha256=row['configuration_sha256'],
+                rules_revision=int(row.get('rules_revision',1)), backend_url=backend.base_url,
+                workers=processes, evidence_root=_required('CLAIMS_SCIENTIFIC_EVIDENCE_ROOT'))
     else:
         routing = configuration.get("decision_routing")
         if not isinstance(routing, dict):
@@ -415,6 +425,7 @@ def create_controller_inputs(row: Mapping[str, Any], backend: Any) -> Competitio
         archive=chain, chain=chain, netuid=netuid, signer=signer,
         operator_hotkey=operator, paper_inputs=papers, packages=packages,
         evaluation=policy, weekly_budget_usd=float(configuration["weekly_budget_usd"]),
+        process_paper_scorer=process_paper_scorer,
         judge_usage_capture=judge_usage_capture,
         identity_preparer=resolve_teams, consensus_runner=consensus,
         rules_revision=int(row.get("rules_revision", 1)),
