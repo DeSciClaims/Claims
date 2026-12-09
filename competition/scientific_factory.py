@@ -125,7 +125,7 @@ def create_scientific_policy(row,backend,configuration):
     if tuning is not None:
         if store.head('operational-runtime:'+row['round_id'])!=os.environ['CLAIMS_SCIENTIFIC_OPERATIONAL_RUNTIME_SHA256']:
             raise ValueError('Operational deployment record is not published')
-        controls={**controls,**{k:v for k,v in tuning['runtime_settings'].items() if k!='scoring_max_workers'}}
+        controls={**controls,**{k:v for k,v in tuning['runtime_settings'].items() if k not in {'scoring_max_workers','scoring_processes'}}}
     request_gate=None
     if controls is not None:
         from validator.scientific_result_v1.source_tasks.local_runtime_controls import validate
@@ -261,7 +261,8 @@ def create_source_preparer(row,backend,configuration,fetcher):
             paper_id,stages=item
             if pool.store.head('prepared-source:'+round_id+':'+paper_id) is not None:return None
             meta=backend.get_scientific_source(round_id,paper_id)
-            raw=fetcher.fetch(meta['source_url'],meta['source_sha256'])
+            raw=(fetcher.fetch_download(meta['download_url'],meta['source_sha256']) if meta.get('download_url')
+                 else fetcher.fetch(meta['source_url'],meta['source_sha256']))
             file=pool.store.put_existing_source(round_id,paper_id,raw)
             document=SourceDocument(document_uid='source-'+meta['source_sha256'],role='MAIN',title=paper_id,version=meta['source_sha256'],url=meta['source_url'] if not __import__('urllib.parse',fromlist=['urlsplit']).urlsplit(meta['source_url']).query else None,required=True,acquisition_status='SUPPLIED',availability='AVAILABLE',file=file)
             packet=SourcePacket(protocol_id='claims-source-task-v1',paper_id=paper_id,round_id=round_id,state='READY',documents=[document],errors=[])

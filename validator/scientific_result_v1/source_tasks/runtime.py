@@ -7,21 +7,6 @@ from ..runtime import DspyRuntime
 from ..runtime_support import JSONStageAdapter
 
 
-def unfence(completion):
-    """Remove one Markdown JSON fence that wraps the whole reply, and nothing else.
-
-    The fence is framing, not content: the text inside must still be exactly one
-    strict JSON object. Prose, partial fences, several blocks and any repair stay invalid.
-    """
-    text = completion.strip()
-    for opening in ('```json\n', '```\n'):
-        if text.startswith(opening) and text.endswith('\n```'):
-            inner = text[len(opening):-4]
-            if '```' not in inner:
-                return inner
-    return completion
-
-
 CACHE_LAYOUT = 'x-claims-cache-layout'
 CACHE_STATIC = ('original_operation', 'case_instructions', 'budgeted_wire_format', 'budgeted_response_format')
 
@@ -104,6 +89,21 @@ def keyed_envelope(result):
     return result
 
 
+def response_json(completion):
+    """Decode one complete judge object, optionally inside one JSON code fence.
+
+    This removes transport decoration only. Strict JSON still rejects duplicate
+    keys, nonfinite numbers, multiple values and any surrounding prose. Miner
+    extraction files continue to use strict_json directly.
+    """
+    import re
+    from ..sources import strict_json
+    if not isinstance(completion, str):
+        raise ValueError('Provider returned no JSON text')
+    wrapped = re.fullmatch(r'\s*```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```\s*', completion)
+    return strict_json(wrapped[1] if wrapped else completion)
+
+
 class StrictAdapter(JSONStageAdapter):
     def __init__(self, schema):
         super().__init__()
@@ -137,12 +137,7 @@ class StrictAdapter(JSONStageAdapter):
             'name': 'claims_source_task', 'strict': True, 'schema': generation_contract(self.schema)}}
 
     def parse(self, signature, completion):
-        # Providers must return the contracted object, without prose. One fence
-        # around the whole object is accepted (guide amendment, 9 December 2026).
-        from ..sources import strict_json
-        if not isinstance(completion, str):
-            raise ValueError("Provider returned no JSON text")
-        result = strict_json(unfence(completion))
+        result = response_json(completion)
         if not isinstance(result, dict):
             raise ValueError("Expected one strict JSON object")
         if self.schema.get('x-claims-eligibility-map') or self.schema.get('x-claims-case-map'):
@@ -213,10 +208,11 @@ class ObjectContractAdapter(BudgetedObjectAdapter):
     """Native JSON-object transport with the full original wire contract checked locally."""
     def parse(self, signature, completion):
         import jsonschema
-        from ..sources import strict_json
         # Check before keyed-list decoding: this is the exact model-facing wire
         # contract, not a repaired or partially accepted canonical response.
-        result = strict_json(unfence(completion))
+        result = response_json(completion)
+        if self.schema.get('x-claims-eligibility-map') or self.schema.get('x-claims-case-map'):
+            result = keyed_envelope(result)
         if not self.schema.get('x-claims-case-map'):
             jsonschema.validate(result, self.schema)
         return super().parse(signature, completion)
@@ -302,10 +298,9 @@ class ReferenceHandleAdapter(StrictAdapter):
             'name': 'claims_reference_handles', 'strict': True, 'schema': self.codec.schema}}
 
     def parse(self, signature, completion):
-        from ..sources import strict_json
         if self.codec is None: raise ValueError('Reference handle answer without its request')
         if not isinstance(completion, str): raise ValueError('Provider returned no JSON text')
-        decoded = self.codec.decode(keyed_envelope(strict_json(unfence(completion))))
+        decoded = self.codec.decode(keyed_envelope(response_json(completion)))
         return super().parse(signature, json.dumps(decoded, ensure_ascii=False))
 
 

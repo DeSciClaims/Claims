@@ -20,11 +20,12 @@ def fixture():
     return data, schema, answer
 
 
-def test_object_mode_rejects_trailing_prose_multiple_values_and_duplicate_keys():
+def test_object_mode_accepts_one_fence_but_rejects_prose_multiple_values_and_duplicate_keys():
     _, schema, answer = fixture()
     adapter = ObjectContractAdapter(schema)
     raw = json.dumps(answer)
     assert adapter.parse(None, raw) == answer
+    assert adapter.parse(None, '```json\n' + raw + '\n```') == answer
     for invalid in (raw + '\nExplanation.', raw + raw, '{"request_id":"a","request_id":"b"}',
                     'Answer:\n```json\n' + raw + '\n```', '```json\n' + raw + '\n```\nExplanation.',
                     '```json\n' + raw + raw + '\n```'):

@@ -31,15 +31,17 @@ def test_extended_schema_and_all_reference_contracts_match_amended_guide():
     assert 'unmeasured_without_truth_corpus' in guide
 
 
-def test_strict_judge_adapter_accepts_only_one_whole_reply_fence_and_no_duplicate_keys():
+def test_judge_adapter_accepts_one_json_fence_but_rejects_ambiguous_json():
     adapter=StrictAdapter({'type':'object'})
     assert adapter.parse(None,'{"ok":true}')=={'ok':True}
-    for fenced in ['```json\n{"ok":true}\n```','  ```json\n{"ok":true}\n```\n','```\n{"ok":true}\n```']:
+    for fenced in ['```json\n{"ok":true}\n```','  ```json\n{"ok":true}\n```\n','```\n{"ok":true}\n```',
+                   '```json\r\n{"ok":true}\r\n```']:
         assert adapter.parse(None,fenced)=={'ok':True}
-    for bad in ['{"ok":true,"ok":false}','{} trailing','```json\n{"ok":true,"ok":false}\n```',
-                'Here it is:\n```json\n{"ok":true}\n```','```json\n{"ok":true}\n```\nDone.',
-                '```json\n{"ok":true}','{"ok":true}\n```','```json\n{}\n```\n```json\n{}\n```',
-                '```python\n{"ok":true}\n```','```json {"ok":true} ```','```json\n\n```']:
+    for bad in ['{"ok":true,"ok":false}','{} trailing','```json\n{}\n``` trailing','```json\n{}{}\n```',
+                '```json\n{"ok":true,"ok":false}\n```','Here it is:\n```json\n{"ok":true}\n```',
+                '```json\n{"ok":true}\n```\nDone.','```json\n{"ok":true}','{"ok":true}\n```',
+                '```json\n{}\n```\n```json\n{}\n```','```python\n{"ok":true}\n```','```json {"ok":true} ```',
+                '```json\n\n```']:
         with pytest.raises(ValueError):adapter.parse(None,bad)
 
 

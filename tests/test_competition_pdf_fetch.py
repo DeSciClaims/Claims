@@ -69,3 +69,37 @@ def test_private_hippius_fetch_uses_trusted_s3_client():
     ]
     with pytest.raises(ValueError, match="approved S3"):
         fetcher.fetch("s3://other-bucket/secret.pdf", SHA)
+
+
+def test_backend_resolved_download_never_sends_api_credential_to_storage(monkeypatch):
+    import json
+    origin = 'https://project.supabase.co'
+    signed = origin + '/storage/v1/object/sign/claims-papers/paper.pdf?token=temporary'
+    calls = []
+    class ApiResponse(BytesIO):
+        pass
+    def build(handler):
+        def open(request, **kwargs):
+            calls.append((request, handler))
+            if request.full_url.startswith('https://api.claims.test/'):
+                return ApiResponse(json.dumps({'source_sha256': SHA, 'download_url': signed}).encode())
+            return Response(url=signed)
+        return SimpleNamespace(open=open)
+    monkeypatch.setattr('urllib.request.build_opener', build)
+    fetcher = TrustedPdfFetcher(allowed_https_hosts=('project.supabase.co',),
+        paper_api_url='https://api.claims.test', paper_api_token='read-only-api-token')
+    assert fetcher.fetch(origin + '/storage/v1/object/public/claims-papers/paper.pdf', SHA) == PDF
+    assert calls[0][0].get_header('Authorization') == 'Bearer read-only-api-token'
+    assert calls[1][0].get_header('Authorization') is None
+    assert calls[1][0].get_header('Apikey') is None
+    assert 'read-only-api-token' not in repr(fetcher)
+    with pytest.raises(ValueError, match='redirects'):
+        calls[0][1].redirect_request(calls[0][0], None, 302, '', {}, origin + '/steal')
+    with pytest.raises(ValueError, match='redirects'):
+        calls[1][1].redirect_request(calls[1][0], None, 302, '', {}, origin + '/steal')
+    with pytest.raises(ValueError, match='approved HTTPS'):
+        fetcher.fetch_download('https://elsewhere.test/private.pdf', SHA)
+    changed = TrustedPdfFetcher(allowed_https_hosts=('project.supabase.co',),
+        http_open=lambda url, timeout: Response(content=b'changed', url=signed))
+    with pytest.raises(ValueError, match='locked source hash'):
+        changed.fetch_download(signed, SHA)

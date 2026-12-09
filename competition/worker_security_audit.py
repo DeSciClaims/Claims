@@ -29,8 +29,10 @@ def audit_final_worker_security(round_id: str, *, backend: SecurityAuditBackend)
         raise ValueError("security audit final sample is empty or duplicated")
     totals = {hotkey: {"paper_count": 0, "denied_papers": 0, "denied_packets": 0}
               for hotkey in expected}
-    for paper_id in papers:
-        jobs = backend.list_paper_jobs(round_id, stage, paper_id)
+    from .scientific_verification import bounded_io
+    from .scientific_lineage import enabled
+    batches=bounded_io(lambda pid:backend.list_paper_jobs(round_id,stage,pid),papers) if enabled(backend.get_round(round_id)) else (backend.list_paper_jobs(round_id,stage,pid)for pid in papers)
+    for paper_id,jobs in zip(papers,batches):
         if len(jobs) != len(expected) or {row["hotkey"] for row in jobs} != set(expected):
             raise ValueError("security audit final job grid is incomplete")
         for job in jobs:

@@ -160,8 +160,8 @@ def scientific_copy_diagnostics(*,round_id,stage,entries,paper_ids,backend):
     baseline=next(e for e in entries if e['role'] in {'incumbent','reference'})
     challengers=[e for e in entries if e['role']=='challenger']
     evidence=[]
-    with evidence_store(backend) as store:
-        for paper_id in paper_ids:
+    def check(paper_id):
+        with evidence_store(backend) as store:
             frozen=backend.get_paper_evaluation(round_id,stage,paper_id)
             silver=frozen['result_private']['silver']
             receipt=SampledSilverReceipt.model_validate_json(canonical(silver['sampled_receipt']),strict=True)
@@ -179,7 +179,9 @@ def scientific_copy_diagnostics(*,round_id,stage,entries,paper_ids,backend):
             if (receipt.binding.round_id,receipt.binding.stage,receipt.binding.paper_id)!=(round_id,stage,paper_id):raise ValueError('Scientific copy scope mismatch')
             packages=[store.load(f,SubmittedPackage) for f in receipt.input_packages]
             if any(p.source_packet_sha256!=receipt.binding.source_packet_sha256 for p in packages):raise ValueError('Scientific pipelines did not share source packet')
-            evidence.append({'paper_id':paper_id,'silver_receipt_sha256':silver['receipt_sha256'],'source_packet_sha256':receipt.binding.source_packet_sha256})
+            return {'paper_id':paper_id,'silver_receipt_sha256':silver['receipt_sha256'],'source_packet_sha256':receipt.binding.source_packet_sha256}
+    from .scientific_verification import bounded_io
+    evidence=list(bounded_io(check,paper_ids))
     return {e['hotkey']:{'schema_version':'claims_source_copy_diagnostic_v1','is_copy':False,
         'semantic_copy_check':'not_applicable','executable_package_hash_equal':e['package_sha256']==baseline['package_sha256'],
         'source_packet_hash_equal':True,'evidence_sha256':canonical_sha256(evidence)} for e in challengers}

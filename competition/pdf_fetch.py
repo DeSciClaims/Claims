@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import urllib.parse
 import urllib.request
@@ -30,6 +31,8 @@ class TrustedPdfFetcher:
     max_pdf_bytes: int = 100_000_000
     timeout_seconds: int = 60
     http_open: Callable[[str, int], Any] | None = field(default=None, repr=False)
+    paper_api_url: str = field(default_factory=lambda: os.environ.get("CLAIMS_PAPER_DELIVERY_API_URL", ""))
+    paper_api_token: str = field(default_factory=lambda: os.environ.get("CLAIMS_PAPER_DELIVERY_TOKEN", ""), repr=False)
 
     def __post_init__(self) -> None:
         if self.max_pdf_bytes < 1 or self.timeout_seconds < 1:
@@ -86,10 +89,37 @@ class TrustedPdfFetcher:
             raise ValueError("PDF is empty or exceeds the configured size limit")
         return content
 
+    def fetch_download(self, url: str, expected_sha256: str) -> bytes:
+        """Read a scoped signed link without sending any backend/storage key."""
+        if not re.fullmatch(r"[0-9a-f]{64}", expected_sha256):
+            raise ValueError("pinned PDF SHA-256 is invalid")
+        self._https_url(url)
+        if self.http_open is None:
+            class NoRedirects(urllib.request.HTTPRedirectHandler):
+                def redirect_request(self, *args, **kwargs):
+                    raise ValueError("signed PDF redirects are forbidden")
+            response = urllib.request.build_opener(NoRedirects()).open(
+                urllib.request.Request(url, headers={"Accept": "application/pdf"}),
+                timeout=self.timeout_seconds)
+        else:
+            response = self.http_open(url, self.timeout_seconds)
+        self._https_url(response.geturl())
+        length = response.headers.get("Content-Length")
+        content = self._read(response, declared_size=int(length) if length else None)
+        if hashlib.sha256(content).hexdigest() != expected_sha256:
+            raise ValueError("PDF bytes differ from the locked source hash")
+        return content
+
     def fetch(self, url: str, expected_sha256: str) -> bytes:
         if not re.fullmatch(r"[0-9a-f]{64}", expected_sha256):
             raise ValueError("pinned PDF SHA-256 is invalid")
         location = self._s3_location(url)
+        if self.paper_api_url or self.paper_api_token:
+            if location is None:
+                self._https_url(url)
+            from .paper_download_client import resolve_download
+            return self.fetch_download(resolve_download(
+                self.paper_api_url, self.paper_api_token, expected_sha256), expected_sha256)
         if location is not None:
             if self.s3_client is None:
                 raise ValueError("private S3 client is unavailable")

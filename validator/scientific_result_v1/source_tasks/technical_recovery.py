@@ -111,6 +111,72 @@ def annotate(request, recovery, store=None):
     return candidates[0]
 
 
+def saved_json_response(operations, request, response_type, validate=None):
+    """Re-decode an owner-scoped saved source response; never dispatch a call.
+
+    The new recovery request links the original failed run and provider bytes.
+    Only a complete JSON fence is removable, and all original wire/semantic
+    checks run again. Original attempts, billing and successful caches survive.
+    """
+    active = getattr(operations, 'technical_recovery', None)
+    annotation = request.get('technical_recovery')
+    if not active or not annotation:
+        return None
+    record = next((r for r in [active, *active.get('parents', ())]
+                   if r['authorization_sha256'] == annotation['authorization_sha256']), None)
+    if not record or not record.get('incident_metadata_sha256'):
+        return None
+    metadata = json.loads(operations.store.get_blob(record['incident_metadata_sha256']))
+    recovery = metadata.get('saved_json_envelope_recovery')
+    if recovery is None:
+        return None
+    original = annotation['original_request_sha256']
+    if (annotation['authorization_sha256'] != record['authorization_sha256']
+            or original not in record['authorized_requests']
+            or request['operation'] != 'source_eligibility'
+            or recovery.get('kind') != 'claims_saved_json_envelope_recovery_v1'
+            or original not in recovery.get('requests', {})):
+        raise ValueError('Saved JSON recovery differs from its authorized source request')
+    from .contracts import FileRef, JudgeRunReceipt
+    from .runtime import response_json, source_adapter
+    ref = FileRef.model_validate(recovery['requests'][original], strict=True)
+    run = operations.store.load(ref, JudgeRunReceipt)
+    previous = json.loads(operations.store.read(run.request))
+    base = {k:v for k,v in previous.items() if k != 'validation_feedback'}
+    current = {k:v for k,v in request.items() if k != 'technical_recovery'}
+    if (sha(canonical(base)) != original or base != current
+            or run.run_id.rsplit(':', 1)[0] != original
+            or run.role != request['role'] or run.model_route_sha256 != request['route']['route_sha256']
+            or run.error is None or run.error.code != 'RESPONSE_INVALID'
+            or run.parsed_response is not None or run.raw_response is None):
+        raise ValueError('Saved JSON recovery changed original task, route or failed response')
+    text = operations.store.read(run.raw_response).decode('utf-8')
+    decoded = response_json(text)  # Reject malformed JSON, duplicate keys, prose and multiple values.
+    redundant_envelope = (request['stage_schema'].get('x-claims-eligibility-map')
+        and isinstance(decoded, dict) and isinstance(decoded.get('items'), dict)
+        and set(decoded) != {'items'})
+    if not text.lstrip().startswith('```') and not redundant_envelope:
+        raise ValueError('Saved JSON recovery requires a complete JSON fence or redundant keyed envelope')
+    answer = source_adapter(request['stage_schema'], request['route']['model']).parse(None, text)
+    result = response_type.model_validate(answer, strict=True)
+    if validate:
+        validate(result)
+    # Carry both paid failures into the new preparation provenance. Their heads
+    # remain immutable; the local re-decode has its own zero-dispatch receipt.
+    for ordinal in (1, 2):
+        head = operations.store.head('judge-run:' + original + ':' + str(ordinal))
+        if head is not None:
+            raw = operations.store.get_blob(head)
+            prior = JudgeRunReceipt.model_validate_json(raw, strict=True)
+            prior_ref = FileRef(relative_path='blobs/'+head, sha256=head,
+                                byte_length=len(raw), media_type='application/octet-stream')
+            if prior_ref not in operations.run_refs:
+                operations.run_refs.append(prior_ref)
+            if prior.run_id not in operations.used:
+                operations.used.append(prior.run_id)
+    return result.model_dump(mode='json'), run
+
+
 class TechnicalRecoveryStore(RemoteStore):
     def __init__(self, original, recovery):
         self.__dict__.update(original.__dict__)

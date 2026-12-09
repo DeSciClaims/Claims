@@ -12,16 +12,6 @@
 > certified. Rounds frozen without the setting keep the earlier behavior, and
 > recorded judgments are not re-read.
 
-> **Owner-approved response-framing amendment, 9 December 2026:** a judge reply
-> that is exactly one Markdown code fence (an opening ```` ```json ```` or ```` ``` ````
-> line, then a closing ```` ``` ```` line) around the whole reply is read as the
-> text inside that fence. That text must still be one strict JSON object and pass
-> every existing wire, canonical and scientific check. Prose before or after the
-> fence, partial or repeated fences, other languages, duplicate keys and malformed
-> JSON remain invalid; nothing inside the object is repaired. This applies only to
-> implementations that carry this amendment. Rounds frozen earlier keep the
-> earlier reading, and recorded judgments are not re-read.
-
 > **Owner-approved request-timeout amendment, 8 December 2026:** a round may
 > freeze a 150-second per-request model timeout (`request_timeout_seconds=150`)
 > instead of 120 seconds for its DSPy judge routes. The value is fixed in the
@@ -350,9 +340,10 @@
 > the complete wire contract supplied once in the user message instead of in
 > `response_format.json_schema`. That contract is checked before any lossless
 > wire decoding, followed by the existing canonical and scientific checks. One
-> strict JSON object is still required: Markdown fences, trailing prose, duplicate
-> keys, missing binding IDs and invalid scientific verdicts are not repaired or
-> accepted. Request planning must count the same schema placement and actual
+> strict JSON object is still required: trailing prose, duplicate keys, missing
+> binding IDs and invalid scientific verdicts are not repaired or accepted. The
+> 9 December transport clarification below permits removing one complete outer
+> JSON fence before these same checks. Request planning must count the same schema placement and actual
 > DSPy rendering used at dispatch. Model identities, automatic provider routing,
 > judge independence, limits and scientific scoring remain unchanged. Activation
 > requires the new implementation identity; frozen historical runs are not
@@ -795,6 +786,8 @@ Compare complete dimension-status vectors and material scientific interpretation
 Allow 128,000 source tokens from the first call and at most two context retrievals within that same allowance; the structured packet has a separate 64,000-token bound. Preserve necessary headers, notes, equation definitions and joint dependencies. Expansion creates an immutable packet revision; re-evaluate affected decisions, and compare primary/secondary judgments only on the same revision. Use the bounded source-index retrieval and table-layout subdivision rules in Appendix C. No request authorizes another pipeline execution, arbitrary internet retrieval or silently truncated evidence.
 
 A provider error, timeout, invalid JSON, unknown pointer or malformed response receives one technical retry using the same immutable task/packet, with the validation error outside source data. A second failure is an evaluator hold. Scientific disagreement uses independent roles, not repeated attempts to obtain a PASS. Explicit table-layout output-length truncation follows the prescribed scope subdivision rule instead of accepting a partial layout. Model confidence never supplies an acceptance threshold.
+
+Transport clarification (9 December 2026): a judge response may have one complete outer Markdown fence labelled `json` or unlabelled. Remove only that fence, then apply the same strict JSON, wire-schema, identifier, evidence and scientific checks. Existing keyed-envelope normalization applies before wire validation on every provider path: only outer metadata beside the keyed `items` object is ignored; its case/tile identities and child content remain strict. Reject surrounding prose, multiple blocks or values, duplicate keys, nonfinite numbers and truncated responses. Miner JSON files are unchanged. An owner-scoped recovery may re-decode an exact saved source-eligibility response under these envelope rules, retaining the original failures and provider bytes and adding a separate zero-dispatch recovery receipt. This does not authorize another provider attempt, change a scientific verdict or overwrite completed scores.
 
 Complete every required case, shard and independent-review route for gate-passing pipelines. A failed shard or P=0 does not authorize stopping remaining checks: they can establish a common source defect or hold. The mechanical G=0 skip in §5.2 remains the prescribed scientific-work exclusion.
 
