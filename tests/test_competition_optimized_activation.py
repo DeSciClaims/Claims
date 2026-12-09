@@ -85,3 +85,20 @@ def test_source_preparation_prioritizes_active_stage_and_isolates_duplicate_pdf_
         'schema_version':'claims_competition_execution_v1','bronze_max_workers':2,'scoring_max_workers':10,'decision_max_workers':20}}}}
     preparer=factory.create_source_preparer(row,backend,{'scientific_scoring':{}},SimpleNamespace(fetch=lambda *a:b'pdf'))
     assert preparer('round')['prepared_papers']==['a','b'] and len(set(paths))==2
+
+
+def test_process_admission_is_not_an_llm_runtime_control(tmp_path,monkeypatch):
+    from competition import operational_runtime
+    row,config=activated(tmp_path,monkeypatch)
+    store=factory.RemoteStore(None,None)
+    ref=store.put({'deployment':'fixture'})
+    store.advance('operational-runtime:'+row['round_id'],None,ref.sha256)
+    monkeypatch.setenv('CLAIMS_SCIENTIFIC_OPERATIONAL_RUNTIME_SHA256',ref.sha256)
+    monkeypatch.setattr(operational_runtime,'active',lambda _: {'runtime_settings':{
+        'scoring_max_workers':10,'scoring_processes':4,
+        'shared_max_llm_requests':128,'max_submissions_per_paper':3}})
+    policy=factory.create_scientific_policy(row,object(),config)
+    ops=policy.evaluate_pool.operations_for_paper(row['round_id'],'prescreen','paper',row['configuration_sha256'])
+    assert ops.gate.limit==128
+    assert ops.diagnostic_runtime_controls['max_submissions_per_paper']==3
+    assert not {'scoring_max_workers','scoring_processes'} & ops.diagnostic_runtime_controls.keys()

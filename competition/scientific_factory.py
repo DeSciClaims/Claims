@@ -125,7 +125,7 @@ def create_scientific_policy(row,backend,configuration):
     if tuning is not None:
         if store.head('operational-runtime:'+row['round_id'])!=os.environ['CLAIMS_SCIENTIFIC_OPERATIONAL_RUNTIME_SHA256']:
             raise ValueError('Operational deployment record is not published')
-        controls={**controls,**{k:v for k,v in tuning['runtime_settings'].items() if k!='scoring_max_workers'}}
+        controls={**controls,**{k:v for k,v in tuning['runtime_settings'].items() if k not in {'scoring_max_workers','scoring_processes'}}}
     request_gate=None
     if controls is not None:
         from validator.scientific_result_v1.source_tasks.local_runtime_controls import validate
