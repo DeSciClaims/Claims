@@ -62,7 +62,8 @@ def prepare_round(row, backend, fetcher, *, stop=None, completed=None):
         if store.head('prepared-source:'+rid+':'+paper_id) is not None:
             return {'status':'reused','paper_id':paper_id,'stages':stages}
         meta=backend.get_scientific_source(rid,paper_id)
-        raw=fetcher.fetch(meta['source_url'],meta['source_sha256'])
+        raw=(fetcher.fetch_download(meta['download_url'],meta['source_sha256']) if meta.get('download_url')
+             else fetcher.fetch(meta['source_url'],meta['source_sha256']))
         file=store.put_existing_source(rid,paper_id,raw)
         document=SourceDocument(document_uid='source-'+meta['source_sha256'],role='MAIN',title=paper_id,
             version=meta['source_sha256'],url=meta['source_url'] if not urlsplit(meta['source_url']).query else None,
@@ -110,6 +111,7 @@ def prepare_round(row, backend, fetcher, *, stop=None, completed=None):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--round-id',required=True)
+    p.add_argument('--network',choices=['mainnet','testnet'],default='mainnet')
     p.add_argument('--backend-url',required=True)
     p.add_argument('--poll-seconds',type=int,default=30)
     args=p.parse_args()
@@ -129,7 +131,7 @@ def main():
     while not stop.is_set():
         try:
             row=backend.get_round(args.round_id)
-            if row['network']!='mainnet':raise ValueError('Scheduler scope differs')
+            if row['network']!=args.network:raise ValueError('Scheduler scope differs')
             if row['status'] in {'failed','published'}:break
             result=prepare_round(row,backend,fetcher,stop=stop,completed=report)
             print(json.dumps({'round_id':args.round_id,**result}),flush=True)

@@ -72,3 +72,19 @@ def test_refuses_sample_outside_frozen_stage_plan(tmp_path,monkeypatch):
     row,backend,store,operations=fixture(tmp_path,monkeypatch)
     backend.list_sample=lambda _:[{'paper_id':'other','stage':'invented'}]
     with pytest.raises(ValueError,match='frozen evaluation plan'):scheduler.ordered_jobs(backend,row)
+
+
+def test_background_preparation_uses_scoped_signed_pdf_links(tmp_path,monkeypatch):
+    row,backend,store,operations=fixture(tmp_path,monkeypatch)
+    backend.get_scientific_source=lambda *args:{'source_url':'https://example.test/private-original.pdf',
+        'download_url':'https://example.test/signed.pdf?token=scoped-test-only','source_sha256':sha(b'pdf')}
+    urls=[];documents=[]
+    def download(url,digest):
+        urls.append(url);assert digest==sha(b'pdf');return b'pdf'
+    def prepare(**kwargs):documents.extend(kwargs['packet'].documents)
+    monkeypatch.setattr(scheduler,'prepare_paper',prepare)
+    fetcher=SimpleNamespace(fetch=lambda *args:pytest.fail('Must use the signed link'),fetch_download=download)
+    result=scheduler.prepare_round(row,backend,fetcher)
+    assert result['prepared']==4 and len(urls)==4
+    assert all(d.url=='https://example.test/private-original.pdf'for d in documents)
+    assert all('token='not in d.url for d in documents)
