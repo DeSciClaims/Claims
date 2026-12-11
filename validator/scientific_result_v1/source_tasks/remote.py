@@ -1,12 +1,16 @@
 """Hash-checked remote evidence transport with local durable operation journal."""
 
 import json
+import re
 from urllib.request import Request, urlopen
 from urllib.parse import quote
 from urllib.error import HTTPError
 from .store import Store, Conflict, sha
 from .local_journal import LocalJournal
 from .evidence_transport import evidence_request,retry_evidence
+
+CHUNK_BYTES = 1_000_000
+MAX_BLOB_BYTES = 210_000_000
 
 
 class EvidenceTransportError(RuntimeError):
@@ -74,17 +78,92 @@ class RemoteStore(Store):
 
     def put_blob(self, expected, data):
         # Local hash validation before sending bytes; remote also verifies independently.
+        if len(data)>MAX_BLOB_BYTES:raise ValueError('Evidence byte limit')
         ref = self.local.put_blob(expected, data)
         if expected in self._confirmed_uploads:return ref
-        result = json.loads(
-            self._binary(
-                "PUT", "/internal/competition/scientific/blobs/" + expected, data
-            )
-        )
+        if len(data)>CHUNK_BYTES:
+            result=self._put_chunked(expected,data)
+        else:
+            result = json.loads(self._binary(
+                "PUT", "/internal/competition/scientific/blobs/" + expected, data))
         if result != {"sha256": expected, "byte_length": len(data)}:
             raise ValueError("Remote changed evidence receipt")
         self._confirmed_uploads.add(expected)
         return ref
+
+    def _put_chunked(self, expected, data):
+        chunks=[{'sha256':sha(data[i:i+CHUNK_BYTES]),'byte_length':len(data[i:i+CHUNK_BYTES])}
+                for i in range(0,len(data),CHUNK_BYTES)]
+        payload={'byte_length':len(data),'chunks':chunks,'finalize':False}
+        path='/internal/competition/scientific/blobs/'+expected+'/transfer'
+        def status(finalize):
+            answer=evidence_request(self.backend,'POST',path,{**payload,'finalize':finalize})
+            if (not isinstance(answer,dict) or set(answer)!={'sha256','byte_length','status','missing'}
+                or answer['sha256']!=expected or type(answer['byte_length'])is not int
+                or answer['byte_length']!=len(data) or answer['status']not in {'pending','complete'}
+                or not isinstance(answer['missing'],list)
+                or any(type(i)is not int or not 0<=i<len(chunks) for i in answer['missing'])
+                or len(set(answer['missing']))!=len(answer['missing'])
+                or answer['status']=='complete' and answer['missing']):
+                raise ValueError('Invalid evidence transfer acknowledgement')
+            return answer
+        answer=status(False)
+        if answer['status']!='complete':
+            uploaded=set()
+            for index in answer['missing']:
+                chunk=chunks[index]
+                if chunk['sha256']in uploaded:continue
+                raw=data[index*CHUNK_BYTES:(index+1)*CHUNK_BYTES]
+                result=json.loads(self._binary('PUT','/internal/competition/scientific/blobs/'+chunk['sha256'],raw))
+                if result!=chunk:raise ValueError('Remote changed evidence chunk receipt')
+                uploaded.add(chunk['sha256'])
+            answer=status(True)
+            if answer['status']!='complete':raise ValueError('Evidence transfer is incomplete')
+        return {'sha256':expected,'byte_length':len(data)}
+
+    def _get_chunked(self, expected):
+        path='/internal/competition/scientific/blobs/'+expected
+        manifest=evidence_request(self.backend,'GET',path+'/manifest')
+        if (not isinstance(manifest,dict) or set(manifest)!={'sha256','byte_length','chunk_bytes','chunks'}
+            or manifest['sha256']!=expected or type(manifest['byte_length'])is not int
+            or not 0<=manifest['byte_length']<=MAX_BLOB_BYTES
+            or type(manifest['chunk_bytes'])is not int or manifest['chunk_bytes']!=CHUNK_BYTES
+            or not isinstance(manifest['chunks'],list)
+            or len(manifest['chunks'])!=(manifest['byte_length']+CHUNK_BYTES-1)//CHUNK_BYTES):
+            raise ValueError('Invalid evidence download manifest')
+        for index,chunk in enumerate(manifest['chunks']):
+            if (not isinstance(chunk,dict) or set(chunk)!={'sha256','byte_length'}
+                or not isinstance(chunk['sha256'],str) or not re.fullmatch('[0-9a-f]{64}',chunk['sha256'])
+                or type(chunk['byte_length'])is not int
+                or chunk['byte_length']!=min(CHUNK_BYTES,manifest['byte_length']-index*CHUNK_BYTES)):
+                raise ValueError('Invalid evidence download chunk')
+        data=bytearray()
+        for index,chunk in enumerate(manifest['chunks']):
+            # Successful pieces survive interrupted downloads in the same spool.
+            try:raw=self.local.get_blob(chunk['sha256'])
+            except KeyError:
+                raw=self._binary('GET',path+'/chunks/'+str(index))
+                if len(raw)!=chunk['byte_length'] or sha(raw)!=chunk['sha256']:
+                    raise ValueError('Corrupt evidence download chunk')
+                self.local.put_blob(chunk['sha256'],raw)
+            if len(raw)!=chunk['byte_length']:raise ValueError('Evidence chunk length mismatch')
+            data.extend(raw)
+        if len(data)!=manifest['byte_length'] or sha(data)!=expected:
+            raise ValueError('Corrupt reconstructed evidence blob')
+        raw=bytes(data);self.local.put_blob(expected,raw)
+        return raw
+
+    def read(self,ref):
+        if ref.byte_length>CHUNK_BYTES:
+            try:data=self.local.get_blob(ref.sha256)
+            except KeyError:
+                try:data=self._get_chunked(ref.sha256)
+                except RuntimeError as exc:
+                    if str(exc)!='competition backend returned HTTP 404':raise
+                    data=self.get_blob(ref.sha256)  # Original PDFs retain their storage-reference path.
+            if len(data)!=ref.byte_length:raise ValueError('Blob length mismatch')
+            return data
+        return super().read(ref)
 
     def get_blob(self, expected):
         try:
@@ -95,8 +174,14 @@ class RemoteStore(Store):
             except EvidenceTransportError as exc:
                 if exc.status_code not in {404, 413, 502}:
                     raise
-                meta = evidence_request(self.backend,'GET', '/internal/competition/scientific/source-references/' + expected)
-                data = self._fetch_original(meta, expected)
+                data=None
+                if exc.status_code!=404:
+                    try:data=self._get_chunked(expected)
+                    except RuntimeError as missing:
+                        if str(missing)!='competition backend returned HTTP 404':raise
+                if data is None:
+                    meta = evidence_request(self.backend,'GET', '/internal/competition/scientific/source-references/' + expected)
+                    data = self._fetch_original(meta, expected)
             self.local.put_blob(expected, data)
             return data
 

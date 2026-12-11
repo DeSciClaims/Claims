@@ -420,6 +420,18 @@ fails, resuming on the same evidence store finishes those writes from the saved
 response, usage and receipt. It does not issue another model call or turn a
 successful response into a model failure.
 
+Scientific evidence larger than 1,000,000 bytes uses resumable, content-addressed
+transport chunks for both upload and download. The backend assembles and verifies
+the original SHA-256 before publishing the whole artifact; existing `FileRef`
+identities, scientific receipts, requests and scores are unchanged. Partial uploads
+remain unpublished, completed chunks can be reused, and cold readers verify every
+chunk plus the reconstructed artifact. The existing 210,000,000-byte evidence cap
+still applies. This avoids gateway request/response limits without truncating or
+resampling evidence. Deploy the backend's additive blob-transport migration and
+routes before enabling the updated client. An existing round uses its hash-pinned
+operational transport deployment record; model attempts and judging clocks are
+not reset.
+
 Remote production storage now uses a local file spool at
 `response-journal-v1/`: immutable SHA-256 blobs and per-key locked, atomic head
 updates. Different requests no longer compete for a shared SQLite writer lock.
