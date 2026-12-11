@@ -111,7 +111,7 @@ def replay(store,ref,*,error_registry=None):
     packets={};packet_refs={}
     for r in receipt.assertion_packets:
         case=store.load(r,AssertionPacket)
-        if case.binding!=receipt.binding or case.task_card_sha256!=sha(canonical(cards[case.task_id])):raise ValueError('Assertion packet binding mismatch')
+        if case.binding!=receipt.binding:raise ValueError('Assertion packet binding mismatch')
         if r.sha256 in packets:
             # Experimental recovery can retain the same immutable packet more
             # than once. Replay its content once, preserving the original ledger
@@ -121,6 +121,10 @@ def replay(store,ref,*,error_registry=None):
             raise ValueError('Duplicate packet')
         packets[r.sha256]=case
         packet_refs[r.sha256]=r
+    from .sharding import retained_child_cards
+    cards.update(retained_child_cards(store,receipt,cards,packets.values()))
+    for case in packets.values():
+        if case.task_card_sha256!=sha(canonical(cards[case.task_id])):raise ValueError('Assertion packet binding mismatch')
     verdicts={}
     for r in receipt.scientific_verdicts:
         verdict=store.load(r,ScientificVerdict);case=packets[verdict.packet_sha256]

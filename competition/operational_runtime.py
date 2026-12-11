@@ -16,16 +16,26 @@ from .publication import canonical_sha256
 KIND='claims_scientific_operational_runtime_v1'
 COMPETITION_FILES={'operational_runtime.py','execution_policy.py','scientific_factory.py',
     'shared_request_gate.py','pilot_controller_factory.py','worker_service.py',
-    'weekly_automation.py','controller_inputs.py','scientific_processes.py','scientific_process_worker.py'}
+    'weekly_automation.py','controller_inputs.py','scientific_processes.py','scientific_process_worker.py','scientific_verification.py'}
 SCIENTIFIC_FILES={'source_tasks/operations.py','source_tasks/remote.py',
     'source_tasks/local_journal.py','source_tasks/local_runtime_controls.py',
     'source_tasks/evidence_transport.py','source_tasks/technical_recovery.py',
-    'source_tasks/runtime.py','source_tasks/replay.py'}
+    'source_tasks/runtime.py','source_tasks/replay.py','source_tasks/evaluator.py','source_tasks/sharding.py'}
 # This exact verifier-only optimization retains every comparison and validation.
 # Arbitrary replay changes remain outside an operational deployment exception.
 REPLAY_HASH_REUSE=(
     '7c454feb389d4a08320543c5fcf19bdf919456eff96765aaadd8ee2e69effb1f',
     '95f68c8b77a0ef3f7ffa02b4d9f2e809d524e280059c840bfacf4333148008e3')
+REPLAY_CARD_RECOVERY=(REPLAY_HASH_REUSE[0],
+    '3bb39ce801212d6dffd5c2ee0fb97b09a2a3035a1fb546396113705a0d69d01f')
+TASK_METADATA_CHANGES={
+    'source_tasks/evaluator.py':('1c85b90ab7fc42cc22daabf86332e64bab158d2b6b63138f8c2f7d5f6429d04a',
+        'da4675c6d36dead1828916c006ceb0dd65bcbfe4fa69648c2307c116f955646f'),
+    'source_tasks/sharding.py':('34193dbf7b63b08d2adef77a8cb1ecee4a4af18a963d43b12823f3a75fb7c48b',
+        '8b7b41925271c4b2000463bf00e2da4637e9a7eea576bd0332c90cecae62b4b6')}
+VERIFICATION_PREDECESSOR_CHANGE=(
+    '52891326d3fe146045bddb0dfca167c3d845ea8a08bdf5b3ca8417f34cbd929e',
+    '4fe8b18a61c0a9ddd421fe77e63128f17a0f21cf3cb8bc2d257c2a1e7de173cb')
 
 
 @lru_cache(maxsize=2)
@@ -69,9 +79,14 @@ def _read(path,digest):
         for name,change in changes.items():
             if set(change)!={'before','after'} or hashlib.sha256((root/name).read_bytes()).hexdigest()!=change['after']:
                 raise ValueError('Operational runtime source hash mismatch')
-            if section=='scientific_source_changes' and name=='source_tasks/replay.py' and (
-                change['before'],change['after'])!=REPLAY_HASH_REUSE:
-                raise ValueError('Operational replay change is not the approved hash-reuse optimization')
+            pair=(change['before'],change['after'])
+            if section=='scientific_source_changes':
+                if name=='source_tasks/replay.py' and pair not in {REPLAY_HASH_REUSE,REPLAY_CARD_RECOVERY}:
+                    raise ValueError('Operational replay change is not an approved exact verifier transition')
+                if name in TASK_METADATA_CHANGES and pair!=TASK_METADATA_CHANGES[name]:
+                    raise ValueError('Operational task metadata change is not the approved exact transition')
+            if section=='competition_source_changes' and name=='scientific_verification.py' and pair!=VERIFICATION_PREDECESSOR_CHANGE:
+                raise ValueError('Operational checkpoint change is not the approved exact transition')
     return value
 
 

@@ -396,6 +396,9 @@ class PaperEvaluator:
                         match=refine_identity(index,local,task,match,source_frame)
                         packet=index.packet(task,binding,match,package_hash,db)
                         shards=partition(index,task,packet,tokenizers=local.tokenizers,source_frame=source_frame)
+                    # Retain definitions before evidence preparation or a child
+                    # judge can fail. Partial packets remain in the audit journal.
+                    children.extend(child for child,_ in shards if child!=task)
                     from .evidence_batching import prepare
                     prepared=prepare(local,source_frame,shards)
                     if getattr(local,'budgeted_profile',None) is not None:
@@ -406,7 +409,6 @@ class PaperEvaluator:
                     return match,shards,prepared,assessed
                 match,shards,prepared,assessed=complete_once(local,task,judged(match),judged,
                     lambda:index.match(task,local,evidence=evidence_for(source_frame,task.evidence_anchor_ids),full_search=True))
-                children.extend(child for child,_ in shards if child!=task)
                 for ordinal,(child,rendered,source_evidence,lookup) in enumerate(prepared):
                     packet_refs.append(store.put(rendered))
                     verdict=assessed[ordinal][2] if assessed is not None else assess(local,task=child,packet=rendered,evidence=source_evidence,source_lookup=lookup,

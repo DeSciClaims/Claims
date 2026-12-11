@@ -816,3 +816,25 @@ with a round-bound, hash-pinned owner authorization. It does not permit arbitrar
 verifier changes or reset rules, seeds, attempts or judging clocks. Verification
 checkpoints identify the updated implementation independently and can be rebuilt
 from the original saved evidence.
+
+## Partial split-audit task metadata
+
+Child task definitions are registered immediately after partitioning, before
+evidence preparation and judging. A failed child assessment can retain partial
+packets without losing their task definitions from the final receipt.
+
+For older receipts with missing child definitions, replay can recover a definition
+only from a retained judge request whose exact canonical task hash matches the
+packet's original `task_card_sha256`. The original parent, binding, output owner,
+source scope and audit-bucket ownership are checked. Missing or conflicting
+definitions remain explicit verification errors. Receipt bytes, judge decisions,
+numeric scores, seeds and attempt ledgers are not rewritten.
+
+An operator can preserve already completed verification through a private,
+hash-pinned `claims_verified_cache_predecessor_v1` authorization. Its entries list
+the exact old checkpoint bytes and bindings for individually approved papers.
+Only the verifier identity may differ; rules, projections, pairs, plans, immutable
+dependencies and current heads must still match. The old HMAC is verified, its
+signed proof remains unchanged, and a separate `predecessor-reuse/` audit records
+that this is inherited verification rather than a new replay. Without this
+explicit authorization, a changed verifier still requires fresh verification.

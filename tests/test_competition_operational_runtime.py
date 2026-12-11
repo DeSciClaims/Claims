@@ -77,12 +77,27 @@ def test_process_mode_is_opt_in_hash_pinned_and_bounded(tmp_path,monkeypatch):
     with pytest.raises(ValueError,match='scheduling capacity'):runtime.active(row)
 
 
-def test_only_exact_verifier_hash_reuse_change_is_operationally_compatible(tmp_path,monkeypatch):
+def test_only_exact_reviewed_verifier_change_is_operationally_compatible(tmp_path,monkeypatch):
     row,_,value,save,_=setup(tmp_path,monkeypatch)
-    before,after=runtime.REPLAY_HASH_REUSE
+    before,after=runtime.REPLAY_CARD_RECOVERY
     value['scientific_source_changes']={'source_tasks/replay.py':{'before':before,'after':after}}
     save(value)
     assert runtime.active(row)['scientific_source_changes']==value['scientific_source_changes']
     value['scientific_source_changes']['source_tasks/replay.py']['before']='a'*64
     save(value)
-    with pytest.raises(ValueError,match='approved hash-reuse'):runtime.active(row)
+    with pytest.raises(ValueError,match='approved exact verifier'):runtime.active(row)
+
+
+@pytest.mark.parametrize('section,name',[
+    ('scientific_source_changes','source_tasks/evaluator.py'),
+    ('scientific_source_changes','source_tasks/sharding.py'),
+    ('competition_source_changes','scientific_verification.py')])
+def test_only_exact_task_metadata_and_checkpoint_changes_are_compatible(tmp_path,monkeypatch,section,name):
+    row,_,value,save,_=setup(tmp_path,monkeypatch)
+    pair=runtime.TASK_METADATA_CHANGES[name] if section=='scientific_source_changes' else runtime.VERIFICATION_PREDECESSOR_CHANGE
+    value[section][name]={'before':pair[0],'after':pair[1]}
+    save(value)
+    assert runtime.active(row)
+    value[section][name]['before']='a'*64
+    save(value)
+    with pytest.raises(ValueError,match='approved exact'):runtime.active(row)

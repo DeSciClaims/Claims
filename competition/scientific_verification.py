@@ -168,7 +168,7 @@ class VerificationCache:
             fcntl.flock(lock,fcntl.LOCK_EX)
             try:yield self.directory/(digest+'.json')
             finally:fcntl.flock(lock,fcntl.LOCK_UN)
-    def read(self,path,binding):
+    def _read_exact(self,path,binding):
         if path is None:return None
         try:
             info=path.lstat()
@@ -180,6 +180,57 @@ class VerificationCache:
             if heads(self.store,payload['heads'])!=payload['heads']:return None
             return payload
         except (FileNotFoundError,ValueError,KeyError,TypeError):return None
+    def read(self,path,binding):
+        cached=self._read_exact(path,binding)
+        if cached is not None or path is None:return cached
+        manifest=os.environ.get('CLAIMS_SCIENTIFIC_VERIFY_PREDECESSOR_FILE')
+        digest=os.environ.get('CLAIMS_SCIENTIFIC_VERIFY_PREDECESSOR_SHA256')
+        if not manifest and not digest:return None
+        if not manifest or not digest:raise ValueError('Verification predecessor requires a pinned file and hash')
+        fd=os.open(manifest,os.O_RDONLY|os.O_NOFOLLOW)
+        try:
+            info=os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode)or info.st_uid not in {0,os.geteuid()}or info.st_mode&0o077 or info.st_size>1_000_000:
+                raise ValueError('Unsafe verification predecessor manifest')
+            with os.fdopen(os.dup(fd),'rb')as stream:raw=stream.read()
+        finally:os.close(fd)
+        if sha(raw)!=digest:raise ValueError('Verification predecessor manifest hash mismatch')
+        approved=json.loads(raw)
+        required={'kind','round_id','stage','configuration_sha256','rules_revision',
+            'previous_verifier_sha256','current_verifier_sha256','approved_by','reason','entries'}
+        if (set(approved)!=required or approved['kind']!='claims_verified_cache_predecessor_v1'
+            or not approved['approved_by']or not approved['reason']or not isinstance(approved['entries'],dict)):
+            raise ValueError('Invalid verification predecessor authorization')
+        if any(binding.get(k)!=approved[k]for k in ('round_id','stage','configuration_sha256','rules_revision')):
+            return None
+        if binding.get('verifier_sha256')!=approved['current_verifier_sha256']:return None
+        entry=approved['entries'].get(binding.get('paper_id'))
+        if not isinstance(entry,dict)or set(entry)!={'previous_binding_sha256','cache_file_sha256'}:return None
+        previous={**binding,'verifier_sha256':approved['previous_verifier_sha256']}
+        previous_digest=sha(canonical(previous))
+        if previous_digest!=entry['previous_binding_sha256']:return None
+        previous_path=self.directory/(previous_digest+'.json')
+        try:
+            if sha(previous_path.read_bytes())!=entry['cache_file_sha256']:return None
+        except FileNotFoundError:return None
+        cached=self._read_exact(previous_path,previous)
+        if cached is None:return None
+        # Retain the original signed proof. This audit explicitly records reuse
+        # under an owner-pinned compatibility authorization, not a fresh replay.
+        directory=self.directory/'predecessor-reuse';directory.mkdir(mode=0o700,exist_ok=True)
+        audit=canonical({'kind':'claims_verification_predecessor_reuse_v1',
+            'authorization_sha256':digest,'current_binding_sha256':sha(canonical(binding)),
+            'previous_binding_sha256':previous_digest,'cache_file_sha256':entry['cache_file_sha256']})
+        target=directory/(sha(canonical(binding))+'.json')
+        if target.exists():
+            if target.read_bytes()!=audit:raise ValueError('Verification predecessor reuse audit changed')
+        else:
+            fd,name=tempfile.mkstemp(prefix='.pending-',dir=directory)
+            try:
+                with os.fdopen(fd,'wb')as stream:stream.write(audit);stream.flush();os.fsync(stream.fileno())
+                os.replace(name,target)
+            finally:Path(name).unlink(missing_ok=True)
+        return cached
     def write(self,path,binding,traced,result):
         if path is None or not traced.unchanged():return
         if heads(self.store,traced.mutable)!=traced.mutable:raise ValueError('Scientific heads changed during replay')
