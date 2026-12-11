@@ -193,8 +193,11 @@ def replay(store,ref,*,error_registry=None):
                             index.resolve(prop.original_ref)
                             if prop.value_json!=index.doc.literal(prop.original_ref.pointer):raise ValueError('Original literal was rewritten')
                 for relation in case.relations:index.resolve(relation.original_ref)
+                # The packet is immutable during replay. Serialize/hash it once,
+                # rather than repeating that work for every verdict in the paper.
+                case_sha256=sha(canonical(case))
                 for verdict in verdicts.values():
-                    if verdict.packet_sha256==sha(canonical(case)) and verdict.state!='HOLD':
+                    if verdict.packet_sha256==case_sha256 and verdict.state!='HOLD':
                         response=JudgeResponse.model_validate_json(store.get_blob(verdict.decisive_response_sha256),strict=True)
                         validate_judgment(response,cards[case.task_id],case,{a.anchor_id for a in source.anchors},index.resolve)
     from .table_count_review import FAILURE_PREFIX,replay_source_count

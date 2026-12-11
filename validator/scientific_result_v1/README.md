@@ -801,3 +801,18 @@ remain private to the trusted verifier.
 
 This changes execution and reuse, without changing scientific checks, scores,
 advancement rules or publication requirements.
+
+## Verification packet hashing
+
+Mechanical replay calculates each immutable assertion packet's canonical hash
+once and reuses it across verdict comparisons. It retains the same canonical
+encoding, SHA-256 calculation, verdict order, decisive-response checks and
+judgment validation. Existing extraction bytes, receipts and scores remain
+unchanged; replay makes no model calls.
+
+For a frozen round, the operational deployment contract permits only the exact
+before/after `replay.py` hash pair registered as `REPLAY_HASH_REUSE`, together
+with a round-bound, hash-pinned owner authorization. It does not permit arbitrary
+verifier changes or reset rules, seeds, attempts or judging clocks. Verification
+checkpoints identify the updated implementation independently and can be rebuilt
+from the original saved evidence.

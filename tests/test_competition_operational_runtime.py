@@ -75,3 +75,14 @@ def test_process_mode_is_opt_in_hash_pinned_and_bounded(tmp_path,monkeypatch):
         with pytest.raises(ValueError):runtime.active(row)
     value['runtime_settings'].update(scoring_processes=4,scoring_max_workers=3);save(value)
     with pytest.raises(ValueError,match='scheduling capacity'):runtime.active(row)
+
+
+def test_only_exact_verifier_hash_reuse_change_is_operationally_compatible(tmp_path,monkeypatch):
+    row,_,value,save,_=setup(tmp_path,monkeypatch)
+    before,after=runtime.REPLAY_HASH_REUSE
+    value['scientific_source_changes']={'source_tasks/replay.py':{'before':before,'after':after}}
+    save(value)
+    assert runtime.active(row)['scientific_source_changes']==value['scientific_source_changes']
+    value['scientific_source_changes']['source_tasks/replay.py']['before']='a'*64
+    save(value)
+    with pytest.raises(ValueError,match='approved hash-reuse'):runtime.active(row)

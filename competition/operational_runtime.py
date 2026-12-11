@@ -20,7 +20,12 @@ COMPETITION_FILES={'operational_runtime.py','execution_policy.py','scientific_fa
 SCIENTIFIC_FILES={'source_tasks/operations.py','source_tasks/remote.py',
     'source_tasks/local_journal.py','source_tasks/local_runtime_controls.py',
     'source_tasks/evidence_transport.py','source_tasks/technical_recovery.py',
-    'source_tasks/runtime.py'}
+    'source_tasks/runtime.py','source_tasks/replay.py'}
+# This exact verifier-only optimization retains every comparison and validation.
+# Arbitrary replay changes remain outside an operational deployment exception.
+REPLAY_HASH_REUSE=(
+    '7c454feb389d4a08320543c5fcf19bdf919456eff96765aaadd8ee2e69effb1f',
+    '95f68c8b77a0ef3f7ffa02b4d9f2e809d524e280059c840bfacf4333148008e3')
 
 
 @lru_cache(maxsize=2)
@@ -64,6 +69,9 @@ def _read(path,digest):
         for name,change in changes.items():
             if set(change)!={'before','after'} or hashlib.sha256((root/name).read_bytes()).hexdigest()!=change['after']:
                 raise ValueError('Operational runtime source hash mismatch')
+            if section=='scientific_source_changes' and name=='source_tasks/replay.py' and (
+                change['before'],change['after'])!=REPLAY_HASH_REUSE:
+                raise ValueError('Operational replay change is not the approved hash-reuse optimization')
     return value
 
 
