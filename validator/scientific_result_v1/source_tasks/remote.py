@@ -172,7 +172,7 @@ class RemoteStore(Store):
             try:
                 data = self._binary("GET", "/internal/competition/scientific/blobs/" + expected)
             except EvidenceTransportError as exc:
-                if exc.status_code not in {404, 413, 502}:
+                if exc.status_code not in {404, 413, 500, 502}:
                     raise
                 data=None
                 if exc.status_code!=404:

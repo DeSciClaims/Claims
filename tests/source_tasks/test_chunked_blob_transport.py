@@ -21,6 +21,7 @@ class Protocol:
         self.corrupt_index = None
         self.manifest_override = None
         self.lose_final_reply = False
+        self.gateway_status = 413
 
     def _request(self, method, path, payload=None):
         digest, operation = path[len(PREFIX):].split('/', 1)
@@ -63,7 +64,7 @@ class Protocol:
         if len(parts) == 1:
             raw = self.blobs[digest]
             if len(raw) > CHUNK_BYTES:
-                raise EvidenceTransportError(413)
+                raise EvidenceTransportError(self.gateway_status)
             return raw
         assert parts[1] == 'chunks'
         index = int(parts[2])
@@ -79,9 +80,11 @@ def connect(tmp_path, protocol):
     return store
 
 
-def test_random_large_blob_keeps_original_identity_and_reconstructs_on_cold_reader(tmp_path):
+@pytest.mark.parametrize('gateway_status', [413, 500, 502])
+def test_random_large_blob_keeps_original_identity_and_reconstructs_on_cold_reader(tmp_path, gateway_status):
     raw = os.urandom(5 * CHUNK_BYTES + 173)
     p = Protocol()
+    p.gateway_status = gateway_status
     writer = connect(tmp_path/'writer', p)
     ref = writer.put_blob(sha(raw), raw)
     assert ref.sha256 == sha(raw) and ref.byte_length == len(raw)
