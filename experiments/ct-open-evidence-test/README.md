@@ -10,9 +10,9 @@ This folder holds the test of that question on [CT Open](https://ct-open.net), t
 |---|---|
 | `ANALYSIS_PLAN.md` | The analysis plan: background and data, hypotheses, sample, forecaster, arms, paper set and evidence block, contamination and no-search checks, measures, power, stopping rules, how the freeze is verified, what was run before it, and what we will report for each outcome |
 | `sample_questions.csv` | The 1,805 CT Open questions we forecast, one row each, with the trial's registry number, the question type, the first public result date and one column per model. No answers. Derived from the CT Open datasets (CC BY 4.0, Wang et al. 2026) |
-| `manifest.json`, `manifest.json.ots` | Added at the freeze: the SHA-256 hash of every frozen item, and the OpenTimestamps proof that the manifest existed before the first scored request |
+| `manifest.json`, `manifest.json.ots` | Added at the freeze: the SHA-256 hash of every frozen item, and the OpenTimestamps proof that the manifest existed before the first scored request. The proof is anchored in Bitcoin block 979295 (8 December 2026, 15:13 UTC) |
 | `ANALYSIS_PLAN_v2.md` | Version 2 of the analysis plan, for the second run (see below) |
-| `manifest_v2.json`, `manifest_v2.json.ots` | The manifest of the second freeze and its OpenTimestamps proof, made before the first scored request of the second run |
+| `manifest_v2.json`, `manifest_v2.json.ots` | The manifest of the second freeze (made 13 December 2026, 07:34:16 UTC) and its OpenTimestamps proof. The proof was requested at 07:34:19 UTC, before the first scored request of the second run at 07:34:47 UTC, and is anchored in Bitcoin block 979946 (07:43:19 UTC) |
 
 ## Version 2
 
