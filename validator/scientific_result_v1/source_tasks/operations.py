@@ -3,14 +3,68 @@
 from __future__ import annotations
 
 import json
+import math
 import threading
 import time
+from datetime import UTC
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 from .budgets import SOURCE_TOKEN_BUDGETS, STRUCTURED_PACKET_TOKENS
 from .contracts import FileRef, JudgeRunReceipt
 from .literals import LiteralDocument
 from .store import Conflict, Exhausted, Pending, canonical, sha
+
+
+def provider_retry_after(error, *, now=None):
+    """Read provider cooldown metadata without interpreting a scientific reply.
+
+    OpenRouter may put Retry-After inside its JSON error metadata, while the
+    SDK wraps the original 402 as a generic APIError with status 500.
+    """
+    if error is None or isinstance(error, (ValueError, json.JSONDecodeError)):
+        return 0.0
+    response = getattr(error, 'response', None)
+    status = getattr(error, 'status_code', None) or getattr(error, 'code', None)
+    status = status or getattr(response, 'status_code', None)
+    transport_error = status is not None or type(error).__name__ in {
+        'APIError', 'HTTPError', 'RateLimitError', 'ProviderError',
+    }
+    if not transport_error:
+        return 0.0
+    headers = [getattr(error, 'headers', None), getattr(response, 'headers', None)]
+    try:
+        text = str(error)
+        start = text.find('{')
+        body, _ = json.JSONDecoder().raw_decode(text[start:]) if start >= 0 else ({}, 0)
+        detail = body.get('error', {}) if isinstance(body, dict) else {}
+        if isinstance(detail, dict) and detail.get('code') in {402, 429, 503}:
+            metadata = detail.get('metadata', {})
+            if isinstance(metadata, dict):
+                headers.append(metadata.get('headers'))
+    except (ValueError, TypeError):
+        pass
+    delays = []
+    for mapping in headers:
+        if not hasattr(mapping, 'items'):
+            continue
+        for key, value in mapping.items():
+            if str(key).lower() != 'retry-after':
+                continue
+            try:
+                delay = float(value)
+            except (ValueError, TypeError):
+                try:
+                    date = parsedate_to_datetime(str(value))
+                    if date.tzinfo is None:
+                        date = date.replace(tzinfo=UTC)
+                    delay = date.timestamp() - (time.time() if now is None else now)
+                except (ValueError, TypeError, OverflowError):
+                    continue
+            if math.isfinite(delay) and delay > 0:
+                delays.append(delay)
+    return max(delays, default=0.0)
+
 
 ROOT = Path(__file__).parent
 GLOBAL_GATE=threading.BoundedSemaphore(16)
@@ -489,6 +543,13 @@ class Operations:
                 raise LayoutSubdivisionRequired('SOURCE', 'Provider explicitly truncated table layout') from failure
             if isinstance(failure, Hold):
                 raise failure
+            if ordinal < self.max_provider_attempts:
+                delay = min(provider_retry_after(failure), max(0.0, self.deadline-time.time()))
+                if delay > 0:
+                    # The failed attempt is already durable, and the shared
+                    # request slot is released while we wait. No extra attempt
+                    # or deadline extension is granted by this transport wait.
+                    time.sleep(delay)
         message="Technical response failure; owner disabled retries" if self.max_provider_attempts==1 else "Technical response failure after one identical-request retry"
         if failure_record is not None:
             raise Hold(failure_record.category,message+'; cause: '+failure_record.message,code=failure_record.code)
