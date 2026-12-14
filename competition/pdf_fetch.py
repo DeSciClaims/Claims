@@ -31,8 +31,8 @@ class TrustedPdfFetcher:
     max_pdf_bytes: int = 100_000_000
     timeout_seconds: int = 60
     http_open: Callable[[str, int], Any] | None = field(default=None, repr=False)
-    paper_api_url: str = field(default_factory=lambda: os.environ.get("CLAIMS_PAPER_DELIVERY_API_URL", ""))
-    paper_api_token: str = field(default_factory=lambda: os.environ.get("CLAIMS_PAPER_DELIVERY_TOKEN", ""), repr=False)
+    supabase_url: str = field(default_factory=lambda: os.environ.get("CLAIMS_COMPETITION_PDF_SUPABASE_URL", ""))
+    supabase_key: str = field(default_factory=lambda: os.environ.get("CLAIMS_COMPETITION_PDF_SUPABASE_KEY", ""), repr=False)
 
     def __post_init__(self) -> None:
         if self.max_pdf_bytes < 1 or self.timeout_seconds < 1:
@@ -78,6 +78,33 @@ class TrustedPdfFetcher:
             raise ValueError("PDF object is outside the approved S3 buckets")
         return bucket, key
 
+    def _supabase_request(self, url: str) -> urllib.request.Request | None:
+        """Authenticate only the configured storage origin and claims-papers bucket."""
+        if not self.supabase_url:
+            return None
+        origin = urllib.parse.urlsplit(self.supabase_url)
+        if (origin.scheme != "https" or not origin.hostname or origin.username or origin.password
+            or origin.port not in {None, 443} or origin.path not in {"", "/"}
+            or origin.query or origin.fragment):
+            raise ValueError("Supabase storage endpoint must be an HTTPS origin")
+        parsed = urllib.parse.urlsplit(url)
+        if parsed.netloc != origin.netloc:
+            return None
+        prefix = next((p for p in ("/storage/v1/object/public/", "/storage/v1/object/authenticated/")
+                       if parsed.path.startswith(p)), None)
+        if prefix is None or parsed.query:
+            raise ValueError("PDF is outside approved Supabase storage")
+        path = urllib.parse.unquote(parsed.path[len(prefix):])
+        parts = path.split("/")
+        if len(parts) < 2 or parts[0] != "claims-papers" or any(p in {"", ".", ".."} for p in parts):
+            raise ValueError("PDF is outside approved Supabase bucket")
+        if not self.supabase_key:
+            raise ValueError("private Supabase storage credential is unavailable")
+        return urllib.request.Request(
+            self.supabase_url.rstrip("/") + "/storage/v1/object/authenticated/"
+            + urllib.parse.quote(path, safe="/"), headers={"Accept": "application/pdf",
+            "apikey": self.supabase_key, "Authorization": "Bearer " + self.supabase_key})
+
     def _read(self, body: Any, *, declared_size: int | None = None) -> bytes:
         try:
             if declared_size is not None and declared_size > self.max_pdf_bytes:
@@ -114,12 +141,6 @@ class TrustedPdfFetcher:
         if not re.fullmatch(r"[0-9a-f]{64}", expected_sha256):
             raise ValueError("pinned PDF SHA-256 is invalid")
         location = self._s3_location(url)
-        if self.paper_api_url or self.paper_api_token:
-            if location is None:
-                self._https_url(url)
-            from .paper_download_client import resolve_download
-            return self.fetch_download(resolve_download(
-                self.paper_api_url, self.paper_api_token, expected_sha256), expected_sha256)
         if location is not None:
             if self.s3_client is None:
                 raise ValueError("private S3 client is unavailable")
@@ -128,7 +149,14 @@ class TrustedPdfFetcher:
             content = self._read(response["Body"], declared_size=int(length) if length is not None else None)
         else:
             self._https_url(url)
-            if self.http_open is None:
+            request = self._supabase_request(url)
+            if request is not None:
+                class NoRedirects(urllib.request.HTTPRedirectHandler):
+                    def redirect_request(self, *args, **kwargs):
+                        raise ValueError("private PDF storage redirects are forbidden")
+                response = urllib.request.build_opener(NoRedirects()).open(
+                    request, timeout=self.timeout_seconds)
+            elif self.http_open is None:
                 opener = urllib.request.build_opener(_AllowedRedirects(self._https_url))
                 response = opener.open(urllib.request.Request(url, headers={
                     "Accept": "application/pdf",

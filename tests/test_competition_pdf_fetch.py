@@ -71,35 +71,73 @@ def test_private_hippius_fetch_uses_trusted_s3_client():
         fetcher.fetch("s3://other-bucket/secret.pdf", SHA)
 
 
-def test_backend_resolved_download_never_sends_api_credential_to_storage(monkeypatch):
-    import json
-    origin = 'https://project.supabase.co'
-    signed = origin + '/storage/v1/object/sign/claims-papers/paper.pdf?token=temporary'
+def test_retired_delivery_settings_do_not_override_direct_storage(monkeypatch):
+    monkeypatch.setenv('CLAIMS_PAPER_DELIVERY_API_URL', 'https://api.claims.test')
+    monkeypatch.setenv('CLAIMS_PAPER_DELIVERY_TOKEN', 'retired-token')
     calls = []
-    class ApiResponse(BytesIO):
-        pass
+    def get_object(**kwargs):
+        calls.append(kwargs)
+        return {'ContentLength': len(PDF), 'Body': BytesIO(PDF)}
+    fetcher = TrustedPdfFetcher(allowed_s3_buckets=('claims-papers',),
+        s3_client=SimpleNamespace(get_object=get_object), hippius_endpoint='https://s3.hippius.com')
+    assert fetcher.fetch('https://s3.hippius.com/claims-papers/paper.pdf', SHA) == PDF
+    assert calls == [{'Bucket': 'claims-papers', 'Key': 'paper.pdf'}]
+
+
+def test_private_supabase_reads_original_object_and_scopes_credentials(monkeypatch):
+    origin = 'https://project.supabase.co'
+    url = origin + '/storage/v1/object/public/claims-papers/paper.pdf'
+    authenticated = url.replace('/public/', '/authenticated/')
+    monkeypatch.setenv('CLAIMS_COMPETITION_PDF_SUPABASE_URL', origin)
+    monkeypatch.setenv('CLAIMS_COMPETITION_PDF_SUPABASE_KEY', 'storage-secret')
+    calls = []
     def build(handler):
         def open(request, **kwargs):
             calls.append((request, handler))
-            if request.full_url.startswith('https://api.claims.test/'):
-                return ApiResponse(json.dumps({'source_sha256': SHA, 'download_url': signed}).encode())
-            return Response(url=signed)
+            return Response(url=request.full_url)
         return SimpleNamespace(open=open)
     monkeypatch.setattr('urllib.request.build_opener', build)
-    fetcher = TrustedPdfFetcher(allowed_https_hosts=('project.supabase.co',),
-        paper_api_url='https://api.claims.test', paper_api_token='read-only-api-token')
-    assert fetcher.fetch(origin + '/storage/v1/object/public/claims-papers/paper.pdf', SHA) == PDF
-    assert calls[0][0].get_header('Authorization') == 'Bearer read-only-api-token'
-    assert calls[1][0].get_header('Authorization') is None
-    assert calls[1][0].get_header('Apikey') is None
-    assert 'read-only-api-token' not in repr(fetcher)
+    fetcher = TrustedPdfFetcher(allowed_https_hosts=('project.supabase.co', 'papers.example.org'))
+    assert fetcher.fetch(url, SHA) == PDF
+    request, handler = calls[0]
+    assert request.full_url == authenticated
+    assert request.get_header('Authorization') == 'Bearer storage-secret'
+    assert request.get_header('Apikey') == 'storage-secret'
+    assert 'storage-secret' not in repr(fetcher)
     with pytest.raises(ValueError, match='redirects'):
-        calls[0][1].redirect_request(calls[0][0], None, 302, '', {}, origin + '/steal')
+        handler.redirect_request(request, None, 302, '', {}, origin + '/other')
+    for bad in [url.replace('/claims-papers/', '/other/'), url.replace('paper.pdf', '../secret'),
+                url.replace('paper.pdf', '%2E%2E/secret')]:
+        with pytest.raises(ValueError, match='bucket'):
+            fetcher.fetch(bad, SHA)
+    with pytest.raises(ValueError, match='Supabase storage'):
+        fetcher.fetch(url + '?token=unexpected', SHA)
+    with pytest.raises(ValueError, match='locked source hash'):
+        fetcher.fetch(url, 'a' * 64)
+    with pytest.raises(ValueError, match='size limit'):
+        TrustedPdfFetcher(allowed_https_hosts=('project.supabase.co',), max_pdf_bytes=3).fetch(url, SHA)
+    fetcher.fetch('https://papers.example.org/paper.pdf', SHA)
+    assert calls[-1][0].get_header('Authorization') is None
+    assert calls[-1][0].get_header('Apikey') is None
+    with pytest.raises(ValueError, match='credential is unavailable'):
+        TrustedPdfFetcher(allowed_https_hosts=('project.supabase.co',), supabase_key='').fetch(url, SHA)
+    with pytest.raises(ValueError, match='HTTPS origin'):
+        TrustedPdfFetcher(allowed_https_hosts=('project.supabase.co',),
+            supabase_url=origin + '/unsafe').fetch(url, SHA)
+
+
+def test_signed_storage_download_still_checks_host_hash_and_redirects(monkeypatch):
+    signed = 'https://project.supabase.co/storage/v1/object/sign/claims-papers/paper.pdf?token=temporary'
+    handlers = []
+    def build(handler):
+        handlers.append(handler)
+        return SimpleNamespace(open=lambda *a, **kw: Response(url=signed))
+    monkeypatch.setattr('urllib.request.build_opener', build)
+    fetcher = TrustedPdfFetcher(allowed_https_hosts=('project.supabase.co',))
+    assert fetcher.fetch_download(signed, SHA) == PDF
     with pytest.raises(ValueError, match='redirects'):
-        calls[1][1].redirect_request(calls[1][0], None, 302, '', {}, origin + '/steal')
+        handlers[0].redirect_request(Request(signed), None, 302, '', {}, signed)
     with pytest.raises(ValueError, match='approved HTTPS'):
         fetcher.fetch_download('https://elsewhere.test/private.pdf', SHA)
-    changed = TrustedPdfFetcher(allowed_https_hosts=('project.supabase.co',),
-        http_open=lambda url, timeout: Response(content=b'changed', url=signed))
     with pytest.raises(ValueError, match='locked source hash'):
-        changed.fetch_download(signed, SHA)
+        fetcher.fetch_download(signed, 'a' * 64)
