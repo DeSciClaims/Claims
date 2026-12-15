@@ -107,7 +107,7 @@ class CompetitionBackend:
     def list_published_rounds(self, network: str) -> list[dict[str, Any]]:
         if network not in {"mainnet", "testnet"}:
             raise ValueError("unknown competition network")
-        return self._request("GET", "/internal/competition/rounds/published?network=" + network)
+        return self._request("GET", "/internal/competition/rounds/published?network=" + network + "&view=handoff")
 
     def enqueue_production_job(self, job: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", "/internal/competition/production/jobs", job)
