@@ -63,18 +63,20 @@ class RemoteStore(Store):
     def _fetch_original(self, meta, expected):
         import os
         from competition.pdf_fetch import TrustedPdfFetcher
-        from competition.hippius import hippius_s3_client
         if meta['source_sha256'] != expected:
             raise ValueError('Original source reference hash mismatch')
-        buckets = tuple(x for x in os.environ.get('CLAIMS_COMPETITION_PDF_S3_BUCKETS', '').split(',') if x)
-        endpoint = os.environ.get('CLAIMS_HIPPIUS_ENDPOINT', '')
-        client = hippius_s3_client(endpoint=endpoint,
-            access_key_id=os.environ['CLAIMS_HIPPIUS_ACCESS_KEY_ID'],
-            secret_access_key=os.environ['CLAIMS_HIPPIUS_SECRET_ACCESS_KEY']) if buckets else None
+        # Renew the same round/paper-scoped capability used by preparation.
+        # This recovery path must not depend on the retired hash resolver or
+        # require private storage credentials on the controller.
+        delivered = self.backend.get_scientific_source(meta['round_id'], meta['paper_id'])
+        if (delivered.get('source_sha256') != expected
+                or delivered.get('paper_id') != meta['paper_id']):
+            raise ValueError('Original source delivery scope/hash mismatch')
+        if not delivered.get('download_url'):
+            raise ValueError('Original source signed download URL is missing')
         fetcher = TrustedPdfFetcher(
-            allowed_https_hosts=tuple(x for x in os.environ.get('CLAIMS_COMPETITION_PDF_HTTPS_HOSTS', '').split(',') if x),
-            allowed_s3_buckets=buckets, s3_client=client, hippius_endpoint=endpoint)
-        return fetcher.fetch(meta['source_url'], expected)
+            allowed_https_hosts=tuple(x for x in os.environ.get('CLAIMS_COMPETITION_PDF_HTTPS_HOSTS', '').split(',') if x))
+        return fetcher.fetch_download(delivered['download_url'], expected)
 
     def put_blob(self, expected, data):
         # Local hash validation before sending bytes; remote also verifies independently.
