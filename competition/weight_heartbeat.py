@@ -251,6 +251,7 @@ class WeeklyWeightHeartbeat:
         now: Callable[[], datetime] | None = None,
         burn_window: BurnWindowPolicy | None = None,
         burn_trigger_fetcher: Callable[[], dict[str, Any] | None] | None = None,
+        next_burn_window: BurnWindowPolicy | None = None,
     ) -> None:
         if not operator_hotkey or netuid < 0 or weight_period < 1:
             raise ValueError("invalid weekly weight heartbeat configuration")
@@ -285,6 +286,14 @@ class WeeklyWeightHeartbeat:
             raise ValueError('Burn window belongs to another network or subnet')
         if burn_window is not None and submission_interval_seconds is None:
             raise ValueError('Burn window requires wall-clock heartbeat scheduling')
+        if next_burn_window is not None and (
+            burn_window is None or (next_burn_window.network, next_burn_window.netuid) != (network, netuid)
+            or next_burn_window.trigger_round_id == burn_window.trigger_round_id
+            or next_burn_window.wait_for_trigger
+        ):
+            raise ValueError('Next burn window must name a later round on the same subnet')
+        self.initial_burn_window = burn_window
+        self.next_burn_window = next_burn_window
         self.burn_window = burn_window
         self.burn_trigger_fetcher = burn_trigger_fetcher or (lambda: fetch_round_publication(
             backend_url=backend_url, round_id=burn_window.trigger_round_id, independent=independent))
@@ -367,6 +376,8 @@ class WeeklyWeightHeartbeat:
         return fetched, "fresh"
 
     def _load_state(self) -> dict[str, Any]:
+        if self.next_burn_window is not None:
+            self.burn_window = self.initial_burn_window
         try:
             state = json.loads(self.state_path.read_text())
         except FileNotFoundError:
@@ -391,6 +402,9 @@ class WeeklyWeightHeartbeat:
         ):
             raise ValueError("invalid persisted competition publication order")
         if state.get('burn_window') is not None:
+            if (self.next_burn_window is not None
+                and state['burn_window'].get('policy_sha256') == self.next_burn_window.digest):
+                self.burn_window = self.next_burn_window
             if self.burn_window is None:
                 raise ValueError('Persisted burn window requires its policy; refuse silent removal')
             self.burn_window.validate_state(state['burn_window'])
@@ -453,6 +467,25 @@ class WeeklyWeightHeartbeat:
         override = (self.burn_window.base_burn_fraction if window is not None
                     and window['phase'] in {'awaiting_first_submission', 'active'} else None)
         receipt, source = self._current_receipt(state)
+        switched_burn_window = False
+        if (receipt is not None and self.next_burn_window is not None
+            and self.burn_window == self.initial_burn_window
+            and receipt['bundle']['round_id'] == self.next_burn_window.trigger_round_id):
+            if receipt['bundle']['weights'].get('allocation_policy') != BURN_POLICY:
+                raise ValueError('Next burn trigger lacks the miner-pool allocation policy')
+            if (state.get('pending') or {}).get('starts_burn_window'):
+                raise RuntimeError('Reconcile initial burn submission before switching policy')
+            previous = state.get('burn_window')
+            if previous is None:
+                raise ValueError('Next burn window requires the persisted previous window')
+            self.burn_window = self.next_burn_window
+            state['previous_burn_window'] = previous
+            state['burn_window'] = self.burn_window.trigger(receipt['bundle_sha256'], now)
+            window = self.burn_window.report(state['burn_window'], now)
+            override = self.burn_window.base_burn_fraction
+            switched_burn_window = True
+            if not audit_only:
+                self._save_state(state)
         legacy_bundle = None
         if receipt is None:
             if self.legacy_receipt_path is None:
@@ -482,7 +515,8 @@ class WeeklyWeightHeartbeat:
                 remembered = dict(state)
                 if audit_only and new_burn_trigger:
                     remembered.pop('burn_window', None)
-                self._save_state(remembered)
+                if not (audit_only and switched_burn_window):
+                    self._save_state(remembered)
         info = self.subtensor.get_metagraph_info(netuid=self.netuid)
         if info is None:
             raise RuntimeError("subnet metagraph is unavailable")

@@ -41,6 +41,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--state-path", type=Path)
     parser.add_argument('--burn-window', type=Path,
                         help='Operator policy for a temporary base burn after one signed round result')
+    parser.add_argument("--next-burn-window", type=Path,
+                        help="Switch base-burn policy after the specified signed round becomes current")
     parser.add_argument("--audit-only", action="store_true")
     parser.add_argument("--independent", action="store_true",
                         help="Read the second validator's signed independent result")
@@ -71,6 +73,7 @@ def main(argv: list[str] | None = None) -> int:
         legacy_base_burn=args.legacy_base_burn,
         state_path=args.state_path.expanduser() if args.state_path else None,
         burn_window=BurnWindowPolicy.load(args.burn_window) if args.burn_window else None,
+        next_burn_window=BurnWindowPolicy.load(args.next_burn_window) if args.next_burn_window else None,
     )
     while True:
         try:

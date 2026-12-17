@@ -297,3 +297,28 @@ def test_unpublished_endpoint_waits_but_auth_error_is_not_treated_as_pending():
             else:
                 with pytest.raises(urllib.error.HTTPError):
                     fetch_round_publication(backend_url='https://api.example',round_id='week2')
+
+
+def test_next_round_burn_switch_preserves_prior_allocation_until_publication(tmp_path):
+    signer, clock, chain, fetch, _, make = configured(tmp_path)
+    initial = policy(duration_seconds=None)
+    successor = policy(trigger_round_id='week3', base_burn_fraction=.897,
+                       duration_seconds=None, wait_for_trigger=False)
+    heartbeat = make(burn_window=initial, next_burn_window=successor)
+    first = heartbeat.step()
+    assert first['weights'][3] == pytest.approx(.7*.6212)
+    state_path = tmp_path/'receipt.json.state.json'
+    initial_state = json.loads(state_path.read_text())['burn_window']
+    assert heartbeat.step()['status'] == 'waiting_for_interval'
+    fetch[0] = pool_receipt(signer, chain, round_id='week3', order=1_800_000_001)
+    clock[0] += timedelta(minutes=1); chain.block += 5
+    new = heartbeat.step()
+    assert new['status'] == 'submitted' and new['round_id'] == 'week3'
+    assert new['weights'][3] == pytest.approx(.7*.103)
+    assert new['weights'][0] == pytest.approx(.897 + .1*.103)
+    state = json.loads(state_path.read_text())
+    assert state['previous_burn_window'] == initial_state
+    assert state['burn_window']['policy_sha256'] == successor.digest
+    restarted = make(burn_window=initial, next_burn_window=successor)
+    assert restarted.step()['status'] == 'waiting_for_interval'
+    assert restarted.step()['weights'] == new['weights']
