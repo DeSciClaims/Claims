@@ -231,6 +231,10 @@ Baidu formatting failure. This small diagnostic motivates the transport change;
 it does not establish a general model or provider reliability rate.
 Provider routing, request limits, independent judge roles and scoring stay the same.
 
+Qwen3.8 Flash on OpenRouter uses `json_object` when the response schema contains
+`uniqueItems` or `contains`. The full constraints stay in the prompt and in local
+validation. Keyed batches enforce them against each case's original schema.
+
 The v9 budgeted diagnostic uses a case-keyed response map. Each case has its own
 bound task/packet IDs, output alias, requirement/dimension keys, exact inspection
 manifest and permitted original references. Complete-JSON context matching cites

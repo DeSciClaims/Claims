@@ -68,6 +68,34 @@ def test_transport_selection_is_model_bound_and_keeps_other_routes_unchanged():
         assert source_adapter(schema, name).response_format()['type'] == 'json_schema'
 
 
+@pytest.mark.parametrize('constraint, invalid', [
+    ({'uniqueItems': True}, ['witness', 'witness']),
+    ({'contains': {'const': 'witness'}}, ['other']),
+])
+def test_qwen_moves_unsupported_nested_constraints_into_the_prompt(constraint, invalid):
+    schema = {
+        'type': 'object', 'required': ['refs'], 'additionalProperties': False,
+        'properties': {'refs': {'$ref': '#/$defs/References'}},
+        '$defs': {'References': {'type': 'array', 'items': {'type': 'string'}, **constraint}},
+    }
+    model = 'openrouter/qwen/qwen3.8-flash'
+    adapter = source_adapter(schema, model)
+    assert isinstance(adapter, ObjectContractAdapter)
+    wire = provider_request('Return the original witnesses.', {'stage_schema': schema},
+                            SimpleNamespace(model=model, max_output_tokens=16384))
+    assert wire['response_format'] == {'type': 'json_object'}
+    assert json.loads(wire['messages'][1]['content'])['canonical_response_contract'] == schema
+    assert adapter.parse(None, '{"refs":["witness"]}') == {'refs': ['witness']}
+    with pytest.raises(jsonschema.ValidationError):
+        adapter.parse(None, json.dumps({'refs': invalid}))
+    assert source_adapter(schema, 'moonshotai/kimi-k2.5').response_format()['type'] == 'json_schema'
+
+
+def test_qwen_keeps_native_schema_when_a_property_is_only_named_contains():
+    schema = {'type': 'object', 'properties': {'contains': {'type': 'string'}}}
+    assert source_adapter(schema, 'qwen/qwen3.8-flash').response_format()['type'] == 'json_schema'
+
+
 def test_object_transport_keeps_verdict_evidence_and_counterexample_requirements():
     from validator.scientific_result_v1.source_tasks.contracts import DimensionCheck
     adapter = ObjectContractAdapter(DimensionCheck.model_json_schema())

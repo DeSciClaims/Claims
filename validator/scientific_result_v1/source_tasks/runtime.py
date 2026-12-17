@@ -257,6 +257,22 @@ class SourceContractAdapter(StrictAdapter):
         return result
 
 
+def qwen_requires_object_transport(schema, model):
+    """Qwen3.8 Flash's OpenRouter grammar rejects these array constraints."""
+    if model is None or model.removeprefix('openrouter/') != 'qwen/qwen3.8-flash':
+        return False
+    from referencing.jsonschema import DRAFT202012
+
+    pending = [schema]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, dict):
+            if 'uniqueItems' in node or 'contains' in node:
+                return True
+            pending.extend(DRAFT202012.subresources_of(node))
+    return False
+
+
 class ReferenceHandleAdapter(StrictAdapter):
     """Case-keyed batches whose JSON output refs travel as handles + quotes.
 
@@ -267,7 +283,8 @@ class ReferenceHandleAdapter(StrictAdapter):
     def __init__(self, schema, model=None):
         super().__init__(schema)
         self.object_mode = bool(schema.get('x-claims-budgeted-json-object')) or (
-            model is not None and model.removeprefix('openrouter/') == 'deepseek/deepseek-v4-flash-0731')
+            model is not None and model.removeprefix('openrouter/') == 'deepseek/deepseek-v4-flash-0731'
+        ) or qwen_requires_object_transport(schema, model)
         self.codec = None
 
     def _codec(self, payload):
@@ -308,6 +325,8 @@ def source_adapter(schema, model=None):
     if schema.get('x-claims-reference-handles') and schema.get('x-claims-case-map'):
         return ReferenceHandleAdapter(schema, model)
     if model is not None and model.removeprefix('openrouter/') == 'deepseek/deepseek-v4-flash-0731':
+        return ObjectContractAdapter(schema)
+    if qwen_requires_object_transport(schema, model):
         return ObjectContractAdapter(schema)
     if schema.get('x-claims-budgeted-json-object'):
         return BudgetedObjectAdapter(schema)
