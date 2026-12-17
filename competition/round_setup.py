@@ -96,8 +96,8 @@ def prepare_round(
     if not isinstance(public_policy, dict):
         raise ValueError("public weekly policy is malformed")
     public_policy = publication_when_ready_policy(public_policy, deadline)
-    schedule_record = {"network": network, "deadline_at": deadline.isoformat(),
-                       "rules_public": {"policy": public_policy}}
+    schedule_record = {"round_id": round_id, "network": network, "deadline_at": deadline.isoformat(),
+                       "rules_public": {"policy": public_policy, "configuration": configuration}}
     schedule = schedule_for_round(schedule_record)
     review_policy(schedule_record)
     smoke_profile({**schedule_record, "incumbent_hotkey": draft.get("incumbent_hotkey")})
