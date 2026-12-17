@@ -58,3 +58,21 @@ def test_v2_production_profile_is_the_chunked_profile_made_eligible():
     assert profile(PRODUCTION_V2_PROFILE)==PRODUCTION_V2_PROFILE and PRODUCTION_V2_PROFILE['competition_eligible'] is True
     assert {k:v for k,v in PRODUCTION_V2_PROFILE.items() if k not in {'kind','competition_eligible'}}=={k:v for k,v in CHUNKED_PROFILE.items() if k not in {'kind','competition_eligible'}}
     assert 'reference_handles' not in PRODUCTION_V2_PROFILE and 'prompt_cache_layout' not in PRODUCTION_V2_PROFILE
+
+
+def test_reduced_official_stage_plan():
+    from competition.round_evaluation import round_evaluation, stages_for_round
+    config={'scientific_scoring':{'production_scoring':production_policy('round'),'recovery':{'eligibility':{'schema_version':'claims_common_eligibility_v4','round_id':'round','minimum_fraction':{'numerator':1,'denominator':2},'minimum_papers_by_stage':{'prescreen':10,'screen':30,'final':125}}}}}
+    eligibility=config["scientific_scoring"]["recovery"]["eligibility"]
+    eligibility.update(schema_version="claims_common_eligibility_v4",minimum_papers_by_stage={"prescreen":10,"screen":30,"final":125})
+    record={"round_id":"round","network":"mainnet","incumbent_hotkey":"incumbent","rules_public":{"configuration":config,"policy":{"validation_protocol":"claims-source-task-v1","winner_selection":"silver_tiebreak","evaluation":{"schema_version":"claims_competition_evaluation_v1","mode":"production","required_challengers":1,"stages":[{"name":"prescreen","papers":20,"advance_top":12,"max_per_team":2},{"name":"screen","papers":60,"advance_top":3,"max_per_team":1},{"name":"final","papers":250}]}}}}
+    assert round_evaluation(record)
+    for stage,planned,minimum in [("prescreen",20,10),("screen",60,30),("final",250,125)]:
+        assert required_eligible_papers(config,"mainnet",stage,planned)==minimum
+    assert stages_for_round(record,3)==("final",)
+    assert stages_for_round(record,12)==("screen","final")
+    eligibility["round_id"]="other"
+    with pytest.raises(ValueError): round_evaluation(record)
+    eligibility["round_id"]="round"
+    eligibility["schema_version"]="claims_common_eligibility_v3"
+    with pytest.raises(ValueError): round_evaluation(record)

@@ -112,6 +112,17 @@ def round_evaluation(record: Mapping[str, Any]) -> RoundEvaluation | None:
     week_one=record.get('incumbent_hotkey') is None and not reference_staged
     if (names == ("week_one",)) != week_one:
         raise ValueError("evaluation stages disagree with incumbent status")
+    from .scientific_eligibility import PRODUCTION_MINIMUMS, REDUCED_PRODUCTION_MINIMUMS, required_eligible_papers
+    configuration = ((record.get("rules_public") or {}).get("configuration") or {})
+    eligibility = configuration.get("scientific_scoring", {}).get("recovery", {}).get("eligibility") or {}
+    minimums = PRODUCTION_MINIMUMS
+    if isinstance(eligibility, dict) and eligibility.get("schema_version") == "claims_common_eligibility_v4":
+        if (record.get("network") != "mainnet" or eligibility.get("round_id") != record.get("round_id")
+            or policy.get("validation_protocol") != "claims-source-task-v1" or raw["mode"] != "production" or week_one):
+            raise ValueError("Reduced sample requires a round-bound official scientific mainnet stage plan")
+        for stage in stages:
+            required_eligible_papers(configuration, "mainnet", stage.name, stage.papers)
+        minimums = REDUCED_PRODUCTION_MINIMUMS
     if raw["mode"] == "production":
         expected = (("week_one",) if week_one
                     else ("prescreen", "screen", "final"))
@@ -119,8 +130,8 @@ def round_evaluation(record: Mapping[str, Any]) -> RoundEvaluation | None:
         if (names != expected
             or ("week_one" in counts and counts["week_one"] < 320)
             or ("prescreen" in counts and counts["prescreen"] < 20)
-            or ("screen" in counts and counts["screen"] < 120)
-            or ("final" in counts and counts["final"] < 500)
+            or ("screen" in counts and counts["screen"] < minimums["screen"])
+            or ("final" in counts and counts["final"] < minimums["final"])
             or any((stage.advance_top, stage.max_per_team) !=
                    ((12, 2) if stage.name == "prescreen" else (3, 1))
                    for stage in stages if stage.name in {"prescreen", "screen"})):

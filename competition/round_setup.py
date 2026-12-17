@@ -308,7 +308,7 @@ def prepare_pilot_round(
         row = {"round_id": draft["round_id"], "network": draft["network"],
                "deadline_at": draft["deadline_at"],"incumbent_hotkey":draft.get("incumbent_hotkey"),
                "configuration_sha256": canonical_sha256(configuration),
-               "rules_public": {"policy": draft.get("policy_public", {})}}
+               "rules_public": {"policy": draft.get("policy_public", {}), "configuration": configuration}}
         policy = create_scientific_policy(row, backend, configuration)
         if policy.configuration != configuration:
             raise ValueError("scientific runtime differs from proposed frozen rules")
