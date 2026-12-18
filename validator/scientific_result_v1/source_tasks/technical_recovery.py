@@ -111,6 +111,33 @@ def annotate(request, recovery, store=None):
     return candidates[0]
 
 
+def complete_eligibility_list(request, decoded):
+    """Losslessly transport a complete, explicitly identified eligibility list.
+
+    This is only used for an owner-scoped saved reply. Missing decisions, extra
+    fields and duplicate/unknown IDs remain errors; no scientific choice changes.
+    """
+    schema = request['stage_schema']
+    if request['operation'] != 'source_eligibility' or not schema.get('x-claims-eligibility-map'):
+        raise ValueError('Eligibility list recovery requires the original keyed source contract')
+    if isinstance(decoded, dict) and set(decoded) == {'items'}:
+        decoded = decoded['items']
+    if not isinstance(decoded, list):
+        raise ValueError('Saved response is not an explicit eligibility list')
+    items = {}
+    for item in decoded:
+        if not isinstance(item, dict) or set(item) != {'tile_id', 'eligible', 'reason'}:
+            raise ValueError('Eligibility list item fields differ from the source contract')
+        tile = item['tile_id']
+        if not isinstance(tile, str) or tile in items:
+            raise ValueError('Duplicate or invalid eligibility tile ID')
+        items[tile] = {k: item[k] for k in ('eligible', 'reason')}
+    import jsonschema
+    result = {'items': items}
+    jsonschema.validate(result, schema)
+    return result
+
+
 def saved_json_response(operations, request, response_type, validate=None):
     """Re-decode an owner-scoped saved source response; never dispatch a call.
 
@@ -134,8 +161,12 @@ def saved_json_response(operations, request, response_type, validate=None):
     if (annotation['authorization_sha256'] != record['authorization_sha256']
             or original not in record['authorized_requests']
             or request['operation'] != 'source_eligibility'
-            or recovery.get('kind') != 'claims_saved_json_envelope_recovery_v1'
-            or original not in recovery.get('requests', {})):
+            or recovery.get('kind') not in {'claims_saved_json_envelope_recovery_v1',
+                'claims_saved_eligibility_list_recovery_v1'}):
+        raise ValueError('Saved JSON recovery differs from its authorized source request')
+    if original not in recovery.get('requests', {}):
+        if recovery['kind'] == 'claims_saved_eligibility_list_recovery_v1':
+            return None  # Incomplete original replies require the authorized paid retry.
         raise ValueError('Saved JSON recovery differs from its authorized source request')
     from .contracts import FileRef, JudgeRunReceipt
     from .runtime import response_json, source_adapter
@@ -155,7 +186,10 @@ def saved_json_response(operations, request, response_type, validate=None):
     redundant_envelope = (request['stage_schema'].get('x-claims-eligibility-map')
         and isinstance(decoded, dict) and isinstance(decoded.get('items'), dict)
         and set(decoded) != {'items'})
-    if not text.lstrip().startswith('```') and not redundant_envelope:
+    if recovery['kind'] == 'claims_saved_eligibility_list_recovery_v1':
+        decoded = complete_eligibility_list(request, decoded)
+        text = json.dumps(decoded, ensure_ascii=False)
+    elif not text.lstrip().startswith('```') and not redundant_envelope:
         raise ValueError('Saved JSON recovery requires a complete JSON fence or redundant keyed envelope')
     answer = source_adapter(request['stage_schema'], request['route']['model']).parse(None, text)
     result = response_type.model_validate(answer, strict=True)

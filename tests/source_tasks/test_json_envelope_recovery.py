@@ -25,7 +25,7 @@ def test_transport_fence_rejects_ambiguous_or_malformed_content(raw):
     with pytest.raises(ValueError):response_json(raw)
 
 
-def recovery_case(tmp_path,monkeypatch,*,wrong_tile=False,outer_metadata=False):
+def recovery_case(tmp_path,monkeypatch,*,wrong_tile=False,outer_metadata=False,list_reply=False):
     from tests.source_tasks.test_docling_frame import fixture
     from validator.scientific_result_v1.source_tasks.contracts import JudgeRunReceipt
     from validator.scientific_result_v1.source_tasks.operations import Hold
@@ -40,8 +40,10 @@ def recovery_case(tmp_path,monkeypatch,*,wrong_tile=False,outer_metadata=False):
             answer={'items':{t['tile_id']:{'eligible':True,'reason':'Reported result'}for t in payload['tiles']}}
             if wrong_tile:answer['items']['invented']=answer['items'].pop(next(iter(answer['items'])))
             if outer_metadata:answer['validation_feedback']='echoed transport metadata'
+            if list_reply:
+                answer=[{'tile_id':key,**value} for key,value in answer['items'].items()]
             text=json.dumps(answer)
-            (output_dir/(call+'.response.txt')).write_text(text if outer_metadata else '```json\n'+text+'\n```')
+            (output_dir/(call+'.response.txt')).write_text(text if outer_metadata or list_reply else '```json\n'+text+'\n```')
             self.usage.append({'stage':stage,'call_id':call,'event':'request_complete','usage':{'cost':.001,'prompt_tokens':20,'completion_tokens':30}})
             raise ValueError('Expecting value: line 1 column 1 (char 0)')
     ops.runtimes['SECONDARY']=FencedRuntime()
@@ -54,9 +56,53 @@ def recovery_case(tmp_path,monkeypatch,*,wrong_tile=False,outer_metadata=False):
     # used by production's RemoteStore without modifying those original attempts.
     ledger=store.put({'attempts':[{'response':None,'error':'format'}]*2})
     store.advance('model-operation:'+original,None,ledger.sha256)
-    metadata=store.put({'saved_json_envelope_recovery':{'kind':'claims_saved_json_envelope_recovery_v1','requests':{original:failed[0][0].model_dump(mode='json')}}})
+    metadata=store.put({'saved_json_envelope_recovery':{'kind':'claims_saved_eligibility_list_recovery_v1' if list_reply else 'claims_saved_json_envelope_recovery_v1','requests':{original:failed[0][0].model_dump(mode='json')}}})
     ops.technical_recovery={'authorization_sha256':'a'*64,'authorized_requests':frozenset([original]),'incident_metadata_sha256':metadata.sha256}
     return store,packet,ops,kwargs,failed,paid,original,ledger.sha256
+
+
+def test_complete_saved_list_recovers_with_original_bytes_and_zero_dispatch(tmp_path,monkeypatch):
+    from validator.scientific_result_v1.source_tasks.contracts import FileRef,JudgeRunReceipt,SourceFrame
+    from validator.scientific_result_v1.source_tasks.docling_frame import validate_docling_frame
+    from validator.scientific_result_v1.source_tasks.preparation import prepare_paper
+    from validator.scientific_result_v1.source_tasks.operations import retained_usage
+    store,packet,ops,kwargs,failed,paid,original,head=recovery_case(tmp_path,monkeypatch,list_reply=True)
+    def forbidden(**kwargs):raise AssertionError('Saved list recovery must not dispatch')
+    ops.runtimes['SECONDARY']=SimpleNamespace(generate=forbidden,usage=[])
+    saved,_=prepare_paper(**kwargs)
+    frame=store.load(FileRef.model_validate(saved['source_frame'],strict=True),SourceFrame)
+    assert validate_docling_frame(store,frame,packet)
+    assert store.head('model-operation:'+original)==head and len(paid)==2
+    recovered=[store.load(ref,JudgeRunReceipt)for ref in ops.run_refs if store.load(ref,JudgeRunReceipt).role=='SECONDARY' and store.load(ref,JudgeRunReceipt).error is None]
+    assert len(recovered)==1 and recovered[0].raw_response==failed[0][1].raw_response
+    new=next(v for v in retained_usage(store,ops.run_refs) if v['pass_id']==recovered[0].run_id)
+    assert new['cost_usd']==0 and new['dispatch_outcome']=='not_dispatched'
+
+
+@pytest.mark.parametrize('body', [[], [{'tile_id':'a','eligible':True,'reason':'x'}]*2,
+    [{'tile_id':'invented','eligible':True,'reason':'x'}],
+    [{'tile_id':'a','eligible':True,'reason':'x','extra':1}],
+    [{'tile_id':'a','eligible':'false','reason':'x'}]])
+def test_saved_list_rejects_missing_duplicate_unknown_and_changed_types(body):
+    import jsonschema
+    from validator.scientific_result_v1.source_tasks.technical_recovery import complete_eligibility_list
+    schema={'type':'object','additionalProperties':False,'x-claims-eligibility-map':True,'required':['items'],
+        'properties':{'items':{'type':'object','additionalProperties':False,'required':['a'],
+        'properties':{'a':{'type':'object','additionalProperties':False,'required':['eligible','reason'],
+        'properties':{'eligible':{'type':'boolean'},'reason':{'type':'string'}}}}}}}
+    with pytest.raises((ValueError,jsonschema.ValidationError)):complete_eligibility_list({'operation':'source_eligibility','stage_schema':schema},body)
+
+
+@pytest.mark.parametrize('wrapped',[False,True])
+def test_saved_list_preserves_false_and_reason_verbatim(wrapped):
+    from validator.scientific_result_v1.source_tasks.technical_recovery import complete_eligibility_list
+    schema={'type':'object','additionalProperties':False,'x-claims-eligibility-map':True,'required':['items'],
+        'properties':{'items':{'type':'object','additionalProperties':False,'required':['a'],
+        'properties':{'a':{'type':'object','additionalProperties':False,'required':['eligible','reason'],
+        'properties':{'eligible':{'type':'boolean'},'reason':{'type':'string'}}}}}}}
+    body=[{'tile_id':'a','eligible':False,'reason':'No numerical finding; methods only.'}]
+    answer=complete_eligibility_list({'operation':'source_eligibility','stage_schema':schema},{'items':body} if wrapped else body)
+    assert answer=={'items':{'a':{'eligible':False,'reason':'No numerical finding; methods only.'}}}
 
 
 def test_saved_source_response_recovers_without_provider_calls_and_replays(tmp_path,monkeypatch):

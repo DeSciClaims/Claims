@@ -225,6 +225,13 @@ One Markdown fence wrapping the whole reply is read as the object inside it
 (guide transport clarification of 9 December 2026). Prose around it, partial or repeated
 fences, trailing commentary, duplicate keys, unknown IDs and incomplete verdicts
 remain invalid; the adapter never repairs a response.
+An explicitly authorized saved-source recovery can also decode a complete
+eligibility list into the original keyed wire contract. Each entry must contain
+exactly `tile_id`, `eligible` and `reason`; all required IDs must occur once, and
+the original schema and source checks still apply. This preserves every decision
+and reason, including `eligible: false`. It cannot fill missing decisions, fix
+malformed JSON or accept unknown IDs. Original paid attempts and raw bytes remain
+in the audit trail; a separate receipt records zero dispatch for the re-decode.
 A paired replay of three public Shukla request types produced valid responses in
 6/6 JSON-object calls versus 5/6 strict-schema calls, including a reproduced
 Baidu formatting failure. This small diagnostic motivates the transport change;
