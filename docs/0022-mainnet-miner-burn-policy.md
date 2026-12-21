@@ -2,6 +2,21 @@
 
 Effective for the validator's new weight submissions from 12 November 2026.
 
+On 21 December the owner selected an open-ended **89.1% base burn** for the
+December 17 winning allocation. With all three slots occupied, the remaining
+10.9% pays 7.63% / 2.18% / 1.09% of the submitted vector to the winner and the
+two runners-up. The relative miner split remains 70/20/10. Policy changes retain
+the previous accepted submission until a new submission is confirmed; the signed
+competition publication is not rewritten.
+
+The weights service supports systemd notifications. Production uses `Type=notify`
+and a five-minute watchdog, refreshed by the main loop only after a heartbeat
+finishes successfully. A hung call or repeated exceptions cannot refresh it.
+`WatchdogSignal=SIGTERM`, a bounded stop timeout, and disabled core dumps allow
+recovery without writing wallet-bearing process memory to disk. The existing
+pending-submission reconciliation remains responsible for avoiding duplicate
+submissions after restart. Normal refreshes remain six hours apart.
+
 On 10 December, the owner removed the automatic 12 December expiry of the
 **37.88% base-burn override** to cover one additional mainnet round. Its public
 operator policy uses `duration_seconds: null`: the override continues until an

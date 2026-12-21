@@ -9,12 +9,49 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import socket
 import sys
 import time
 from pathlib import Path
 
 from competition.weight_heartbeat import WeeklyWeightHeartbeat
 from competition.burn_window import BurnWindowPolicy
+
+
+def notify_manager(message: str) -> None:
+    """Notify systemd from the actual heartbeat, never from a timer thread."""
+    address = os.environ.get('NOTIFY_SOCKET')
+    if not address:
+        return
+    if address.startswith('@'):
+        address = '\0' + address[1:]
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as connection:
+        connection.settimeout(1)
+        connection.connect(address)
+        connection.sendall(message.encode('utf-8'))
+
+
+def run_heartbeat(heartbeat, *, audit_only, once, poll_seconds):
+    if not once:
+        notify_manager('READY=1')
+    while True:
+        try:
+            result = heartbeat.step(audit_only=audit_only)
+            print(json.dumps(result, sort_keys=True), flush=True)
+            if not once:
+                notify_manager('WATCHDOG=1')
+        except KeyboardInterrupt:
+            return 0
+        except Exception as exc:
+            print(json.dumps({'status': 'error', 'error': f'{type(exc).__name__}: {exc}'}),
+                  file=sys.stderr, flush=True)
+            if once:
+                return 1
+        else:
+            if once:
+                return 0
+        time.sleep(poll_seconds)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -75,21 +112,8 @@ def main(argv: list[str] | None = None) -> int:
         burn_window=BurnWindowPolicy.load(args.burn_window) if args.burn_window else None,
         next_burn_window=BurnWindowPolicy.load(args.next_burn_window) if args.next_burn_window else None,
     )
-    while True:
-        try:
-            result = heartbeat.step(audit_only=args.audit_only)
-            print(json.dumps(result, sort_keys=True), flush=True)
-        except KeyboardInterrupt:
-            return 0
-        except Exception as exc:
-            print(json.dumps({"status": "error", "error": f"{type(exc).__name__}: {exc}"}),
-                  file=sys.stderr, flush=True)
-            if args.once:
-                return 1
-        else:
-            if args.once:
-                return 0
-        time.sleep(args.poll_seconds)
+    return run_heartbeat(heartbeat, audit_only=args.audit_only, once=args.once,
+                         poll_seconds=args.poll_seconds)
 
 
 if __name__ == "__main__":
