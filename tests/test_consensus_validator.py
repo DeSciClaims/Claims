@@ -162,7 +162,8 @@ def test_reviewer_candidates_respect_target_uids() -> None:
 
 
 @pytest.mark.parametrize("target_uids", [[], [0, 1, 2]])
-def test_reviewer_candidates_exclude_validators_even_when_targeted(target_uids) -> None:
+@pytest.mark.parametrize("own_permit", [False, True])
+def test_reviewer_candidates_allow_permit_holders_but_exclude_own_hotkey(target_uids, own_permit) -> None:
     validator = ClaimsConsensusValidator.__new__(ClaimsConsensusValidator)
     validator.config = SimpleNamespace(claims_target_uids=target_uids)
     validator.wallet = SimpleNamespace(hotkey=SimpleNamespace(ss58_address="own_hotkey"))
@@ -176,15 +177,15 @@ def test_reviewer_candidates_exclude_validators_even_when_targeted(target_uids) 
         )
         for uid, hotkey, permit in [
             (0, "other_validator", True),
-            (1, "own_hotkey", False),
+            (1, "own_hotkey", own_permit),
             (2, "miner_hotkey", False),
         ]
     ])
 
-    assert [candidate["uid"] for candidate in validator._reviewer_candidates()] == [2]
+    assert [candidate["uid"] for candidate in validator._reviewer_candidates()] == [0, 2]
 
 
-def test_reviewer_candidates_use_refreshed_permit_status() -> None:
+def test_reviewer_candidates_remain_eligible_when_permit_changes() -> None:
     validator = ClaimsConsensusValidator.__new__(ClaimsConsensusValidator)
     neuron = SimpleNamespace(
         uid=2,
@@ -194,9 +195,38 @@ def test_reviewer_candidates_use_refreshed_permit_status() -> None:
         axon_info=SimpleNamespace(ip="127.0.0.1", port=8092, is_serving=True),
     )
     validator.metagraph = SimpleNamespace(neurons=[neuron])
-    assert len(validator._reviewer_candidates()) == 1
+    original = validator._reviewer_candidates()
+    assert len(original) == 1
     neuron.validator_permit = True
-    assert validator._reviewer_candidates() == []
+    assert validator._reviewer_candidates() == original
+    neuron.validator_permit = False
+    assert validator._reviewer_candidates() == original
+
+
+def test_permit_holders_still_need_serving_axons_and_must_match_target_uids() -> None:
+    validator = ClaimsConsensusValidator.__new__(ClaimsConsensusValidator)
+    validator.config = SimpleNamespace(claims_target_uids=[1, 2, 3, 4])
+    validator.bt_logging = _Logger()
+    validator.metagraph = SimpleNamespace(neurons=[
+        SimpleNamespace(
+            uid=uid, hotkey=f"hotkey_{uid}", coldkey=f"coldkey_{uid}",
+            validator_permit=True, axon_info=axon,
+        )
+        for uid, axon in [
+            (0, SimpleNamespace(ip="127.0.0.1", port=8091, is_serving=True)),
+            (1, SimpleNamespace(ip="127.0.0.2", port=8091, is_serving=True)),
+            (2, SimpleNamespace(ip="0.0.0.0", port=0, is_serving=False)),
+            (3, None),
+            (4, SimpleNamespace(ip="127.0.0.4", port=0, is_serving=True)),
+        ]
+    ])
+
+    assert [item["uid"] for item in validator._reviewer_candidates()] == [1]
+    assert validator.bt_logging.messages == [
+        "Consensus reviewer candidates policy=serving_independent_reviewers_v1 "
+        "eligible=1 permit_holders=1 excluded_own_hotkey=0 "
+        "excluded_outside_target_uids=1 excluded_not_serving=3"
+    ]
 
 
 def test_seconds_until_deadline_handles_expired_and_future_values() -> None:
