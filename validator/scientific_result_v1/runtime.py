@@ -156,10 +156,10 @@ class DspyRuntime:
                             {
                                 "messages": messages,
                                 "model": runtime.api_model,
-                                "temperature": runtime.temperature,
+                                "temperature": {**self.kwargs, **kwargs}.get("temperature", runtime.temperature),
                                 "max_tokens": runtime.max_tokens,
                                 **{k:v for k,v in {**self.kwargs,**kwargs}.items()
-                                   if k in {'reasoning','response_format','top_p','n','tools','tool_choice','provider'}},
+                                   if k in {'reasoning','reasoning_effort','response_format','top_p','n','tools','tool_choice','provider'}},
                             },
                             ensure_ascii=False,
                             indent=2,

@@ -299,6 +299,22 @@ Reply headroom is a planning target, not permission to truncate a returned witne
 The source/packet allowances, 16k judge output, provider routing and miner caps are
 unchanged by this implementation correction.
 
+New testnet rounds can explicitly select the pilot-qualified SayGM DSPy
+transport with `freeze_saygm_settings()`. The frozen panel is
+`deepseek-v4-flash-0731` (source reader and primary), `glm-5.3-flash`
+(secondary), and `kimi-k3.1-pro` (arbiter). The catalog, actual model IDs,
+endpoint and sampling parameters are retained in the route evidence; request
+accounting uses the same effective wire parameters as dispatch. Kimi requires
+temperature 1 and top-p 0.95. DeepSeek and GLM use the tested `none` and `low`
+reasoning efforts respectively. Scientific response checks remain unchanged.
+
+SayGM judges use `SAYGM_API_KEY`, a role-specific
+`CLAIMS_SCIENTIFIC_<ROLE>_SAYGM_API_KEY`, or the service credential
+`$CREDENTIALS_DIRECTORY/saygm_api_key` (`SAYGM_API_KEY_FILE` can explicitly
+select a protected file). An inherited OpenRouter key is never used. Miner
+inference remains separate. Mainnet activation is rejected for this transport.
+See the 22 December transport amendment in the [validation guide](../../schemas/scientific-result-extraction/v1.1/VALIDATION_GUIDE.md).
+
 Judge requests use OpenRouter default provider routing with fallback enabled and
 `require_parameters=true`. Provider `only`, `order` and `ignore` restrictions are
 rejected. Endpoint snapshots document model capabilities; they do not restrict

@@ -44,6 +44,12 @@ def exact_optional_int(value):
     return None if value is None else exact_int(value)
 
 
+def exact_route_top_p(value):
+    if type(value) is float and value == 0.95:
+        return value
+    return exact_optional_int(value)
+
+
 def exact_bool(value):
     if type(value) is not bool:
         raise ValueError("a Boolean JSON token is required")
@@ -1186,12 +1192,18 @@ class ModelRoute(Closed):
     supports_strict_json_schema: bool
     supports_images: bool
     context_window_tokens: Positive
-    temperature: Annotated[Literal[0] | None, BeforeValidator(exact_optional_int)]
-    top_p: Annotated[Literal[1] | None, BeforeValidator(exact_optional_int)]
+    temperature: Annotated[Literal[0, 1] | None, BeforeValidator(exact_optional_int)]
+    top_p: Annotated[Literal[1, 0.95] | None, BeforeValidator(exact_route_top_p)]
     n: Annotated[Literal[1] | None, BeforeValidator(exact_optional_int)]
     max_output_tokens: Literal[16384, 32768, 65536]
     request_timeout_seconds: Literal[120, 150, 600, 7200]
     provider_parameters: FileRef
+
+    @model_validator(mode="after")
+    def provider_sampling(self):
+        if self.provider != "saygm" and (self.temperature not in (0, None) or self.top_p not in (1, None)):
+            raise ValueError("Non-default sampling requires the pinned SayGM route profile")
+        return self
 
 
 class FrozenSettings(Closed):

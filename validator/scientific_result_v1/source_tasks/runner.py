@@ -53,6 +53,17 @@ def make_operations(*,store,settings,policy_sha256,trace_dir,deadline=None,offli
         if sha(canonical(snapshot))!=route.runtime_revision or snapshot['id']!=route.model:raise ValueError('Frozen endpoint snapshot differs')
         diagnostic=diagnostic_profiles.get(role)
         if diagnostic and diagnostic['model']!=route.model:raise ValueError('Diagnostic route identity changed')
+        if route.provider == 'saygm':
+            from .provider_profiles import validate_saygm_route, saygm_runtime
+            if harness or diagnostic:
+                raise ValueError('SayGM routes require the ordinary DSPy harness')
+            validate_saygm_route(store, route, params, execution)
+            if (params.tokenizer_id, params.tokenizer_sha256) != (tokenizer.id, tokenizer.implementation_sha256):
+                raise ValueError('Pinned tokenizer differs')
+            if params.declared_context_window_tokens != route.context_window_tokens:
+                raise ValueError('Frozen context capacity differs')
+            runtimes[role] = saygm_runtime(route, params, offline=offline)
+            continue
         if route.model not in APPROVED_MODELS|({diagnostic['model']} if diagnostic else set()) or params.api_base!='https://openrouter.ai/api/v1':raise ValueError('Judge route is not approved')
         if (params.tokenizer_id,params.tokenizer_sha256)!=(tokenizer.id,tokenizer.implementation_sha256):raise ValueError('Pinned tokenizer differs')
         if params.declared_context_window_tokens!=route.context_window_tokens:raise ValueError('Frozen context capacity differs')

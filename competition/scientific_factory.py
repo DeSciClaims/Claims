@@ -144,6 +144,11 @@ def create_scientific_policy(row,backend,configuration):
     for role,route in routes.items():
         descriptor=json.loads(store.get_blob(route.route_sha256))
         snapshot=json.loads(store.read(FileRef.model_validate(descriptor['snapshot'],strict=True)))
+        if route.provider == 'saygm':
+            from validator.scientific_result_v1.source_tasks.provider_profiles import validate_saygm_route
+            validate_saygm_route(store, route, params[role], execution, network=row['network'])
+            preferences[role] = None
+            continue
         if sha(canonical(snapshot))!=route.runtime_revision or snapshot['id']!=route.model:
             raise ValueError('Frozen route endpoint snapshot differs')
         providers=sorted({e['provider_name'] for e in snapshot['endpoints'] if 'structured_outputs' in e.get('supported_parameters',[])})
@@ -152,7 +157,7 @@ def create_scientific_policy(row,backend,configuration):
     for role,route in routes.items():
         p=params[role]
         if p.declared_context_window_tokens!=route.context_window_tokens:raise ValueError('Scientific route context descriptor differs')
-        if route.model not in APPROVED_MODELS or p.api_base!='https://openrouter.ai/api/v1':raise ValueError('Scientific route is not approved')
+        if route.provider != 'saygm' and (route.model not in APPROVED_MODELS or p.api_base!='https://openrouter.ai/api/v1'):raise ValueError('Scientific route is not approved')
         if (p.tokenizer_id,p.tokenizer_sha256)!=(tokenizer.id,tokenizer.implementation_sha256):raise ValueError('Scientific tokenizer identity differs')
     def prepared(round_id,stage,paper_id):
         source=_source(store,round_id,paper_id)
@@ -171,6 +176,10 @@ def create_scientific_policy(row,backend,configuration):
         import time
         runtimes={}
         for role,route in routes.items():
+            if route.provider == 'saygm':
+                from validator.scientific_result_v1.source_tasks.provider_profiles import saygm_runtime
+                runtimes[role] = saygm_runtime(route, params[role])
+                continue
             key=os.environ.get('CLAIMS_SCIENTIFIC_'+role+'_API_KEY') or os.environ.get('OPENROUTER_API_KEY')
             if not key:raise ValueError('Scientific judge API key missing for '+role)
             runtimes[role]=SourceTaskRuntime(model=route.model,api_key=key,api_base=params[role].api_base,max_tokens=route.max_output_tokens,

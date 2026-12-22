@@ -283,7 +283,7 @@ class ReferenceHandleAdapter(StrictAdapter):
     def __init__(self, schema, model=None):
         super().__init__(schema)
         self.object_mode = bool(schema.get('x-claims-budgeted-json-object')) or (
-            model is not None and model.removeprefix('openrouter/') == 'deepseek/deepseek-v4-flash-0731'
+            model is not None and model.removeprefix('openrouter/') in {'deepseek/deepseek-v4-flash-0731', 'deepseek-v4-flash-0731'}
         ) or qwen_requires_object_transport(schema, model)
         self.codec = None
 
@@ -324,7 +324,7 @@ class ReferenceHandleAdapter(StrictAdapter):
 def source_adapter(schema, model=None):
     if schema.get('x-claims-reference-handles') and schema.get('x-claims-case-map'):
         return ReferenceHandleAdapter(schema, model)
-    if model is not None and model.removeprefix('openrouter/') == 'deepseek/deepseek-v4-flash-0731':
+    if model is not None and model.removeprefix('openrouter/') in {'deepseek/deepseek-v4-flash-0731', 'deepseek-v4-flash-0731'}:
         return ObjectContractAdapter(schema)
     if qwen_requires_object_transport(schema, model):
         return ObjectContractAdapter(schema)
@@ -359,6 +359,9 @@ def provider_request(instructions, payload, route, *, reasoning_effort=None,diag
         wire['reasoning'] = {'effort': reasoning_effort, 'exclude': True}
     if diagnostic_policy:
         for name in diagnostic_policy['omitted_parameters']:wire.pop(name,None)
+    if route.provider == 'saygm':
+        from .provider_profiles import saygm_wire
+        wire = saygm_wire(wire, route)
     return wire
 
 
@@ -425,3 +428,37 @@ class SourceTaskRuntime(DspyRuntime):
         if self.reasoning_effort is None:
             lm.kwargs.pop("reasoning", None)
         return lm
+
+
+@dataclass
+class SayGMSourceTaskRuntime(SourceTaskRuntime):
+    """The pilot-qualified SayGM transport, with actual model identities retained."""
+
+    def __post_init__(self):
+        from .provider_profiles import SAYGM_API_BASE, saygm_generation
+        generation = saygm_generation(self.model)
+        if (self.api_base != SAYGM_API_BASE or self.api_model != self.model
+                or self.max_tokens != 16384 or self.timeout not in {120, 150}
+                or self.request_deadline != self.timeout or self.transport_retries != 0
+                or self.provider_preferences is not None
+                or self.temperature != generation['temperature']
+                or self.reasoning_effort != generation.get('reasoning_effort')):
+            raise ValueError('SayGM fixed provider parameters cannot be overridden')
+
+    def _lm(self, **kwargs):
+        from .provider_profiles import saygm_generation
+        lm = super()._lm(**kwargs)
+        lm.model = 'openai/' + self.api_model
+        for name in ('provider', 'reasoning', 'tools', 'tool_choice'):
+            lm.kwargs.pop(name, None)
+        generation = saygm_generation(self.model)
+        lm.kwargs.update(generation)
+        if 'reasoning_effort' in generation:
+            lm.kwargs['allowed_openai_params'] = ['reasoning_effort']
+        return lm
+
+    def _record_response(self, *, response, output_dir, metadata, started):
+        headers = (getattr(response, '_hidden_params', {}) or {}).get('additional_headers') or {}
+        super()._record_response(response=response, output_dir=output_dir,
+            metadata={**metadata, 'gateway': 'saygm', 'gateway_request_id': headers.get('x-gm-request-id')},
+            started=started)

@@ -84,3 +84,50 @@ def freeze_settings(store,*,route_snapshots,execution_policy,models=None,provide
         if name not in values:values[name]=literal_default(field.annotation)
     settings=FrozenSettings(**values)
     return settings,store.put(settings)
+
+
+def freeze_saygm_settings(store, *, route_snapshots, execution_policy,
+                         sealed_evaluation_timeout_seconds=7200, request_timeout_seconds=150):
+    """Freeze the exact pilot-qualified panel for a new testnet round only."""
+    from .provider_profiles import SAYGM_API_BASE, SAYGM_PROFILE, SAYGM_MODELS, SAYGM_EXECUTION, saygm_generation
+    if request_timeout_seconds not in {120, 150} or type(request_timeout_seconds) is not int:
+        raise ValueError('A frozen judge request deadline must be 120 or 150 seconds')
+    if sealed_evaluation_timeout_seconds not in {1800, 7200} or type(sealed_evaluation_timeout_seconds) is not int:
+        raise ValueError('Invalid sealed scientific deadline')
+    if execution_policy.get('judge_harness') or execution_policy.get('diagnostic_model_profiles'):
+        raise ValueError('The SayGM testnet profile requires ordinary DSPy judging')
+    execution = {**execution_policy, 'source_evidence_policy': 'docling_pdf_derivatives_v1',
+        'provider_allowlists': {}, 'provider_routing': 'saygm_default', 'judge_provider': SAYGM_EXECUTION}
+    tokenizer = BudgetTokenizer()
+    routes = []
+    for role, model in SAYGM_MODELS.items():
+        snapshot = route_snapshots[model]
+        context = snapshot.get('context_length')
+        if (snapshot.get('id') != model or snapshot.get('available') is not True
+                or 'chat.completions' not in snapshot.get('api_shapes', ())
+                or type(context) is not int or context < 32768):
+            raise ValueError('SayGM model is unavailable or has no compatible context: ' + model)
+        maximum = (snapshot.get('top_provider') or {}).get('max_completion_tokens')
+        if maximum is not None and (type(maximum) is not int or maximum < 16384):
+            raise ValueError('SayGM model output capacity is insufficient')
+        generation = saygm_generation(model)
+        parameters = store.put(ProviderParameters(api_base=SAYGM_API_BASE,
+            tokenizer_id=tokenizer.id, tokenizer_sha256=tokenizer.implementation_sha256,
+            declared_context_window_tokens=context, tools=(), tool_choice='none',
+            reasoning_effort=generation.get('reasoning_effort')))
+        descriptor = {'provider': 'saygm', 'model': model, 'transport_profile': SAYGM_PROFILE,
+            'snapshot': store.put(snapshot), 'provider_parameters': parameters, 'generation': generation}
+        routes.append(ModelRoute(role=role, provider='saygm', model=model,
+            runtime_revision=sha(canonical(snapshot)), route_sha256=store.put(descriptor).sha256,
+            supports_strict_json_schema=True, supports_images=False, context_window_tokens=context,
+            temperature=generation['temperature'], top_p=generation['top_p'], n=1,
+            max_output_tokens=16384, request_timeout_seconds=request_timeout_seconds,
+            provider_parameters=parameters))
+    values = {**runtime_descriptor(), 'model_routes': routes, 'execution_policy': store.put(execution),
+        'sealed_evaluation_timeout_seconds': sealed_evaluation_timeout_seconds,
+        'source_token_budgets': SOURCE_TOKEN_BUDGETS, 'structured_packet_tokens_per_shard': STRUCTURED_PACKET_TOKENS}
+    for name, field in FrozenSettings.model_fields.items():
+        if name not in values:
+            values[name] = literal_default(field.annotation)
+    settings = FrozenSettings(**values)
+    return settings, store.put(settings)
