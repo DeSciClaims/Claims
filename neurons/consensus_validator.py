@@ -154,6 +154,8 @@ class ClaimsConsensusValidator:
 
     def _reviewer_candidates(self) -> list[dict[str, Any]]:
         candidates: list[dict[str, Any]] = []
+        excluded = {"own_hotkey": 0, "outside_target_uids": 0, "not_serving": 0}
+        permit_holders = 0
         target_uids = set(
             getattr(getattr(self, "config", None), "claims_target_uids", []) or []
         )
@@ -164,12 +166,18 @@ class ClaimsConsensusValidator:
             axon = getattr(neuron, "axon_info", None)
             uid = int(getattr(neuron, "uid", -1))
             hotkey = str(getattr(neuron, "hotkey", "") or "")
-            if bool(getattr(neuron, "validator_permit", False)) or (own_hotkey and hotkey == own_hotkey):
+            # A chain permit does not establish whether this hotkey serves miner
+            # reviews. The backend applies independence and rotation checks.
+            if own_hotkey and hotkey == own_hotkey:
+                excluded["own_hotkey"] += 1
                 continue
             if target_uids and uid not in target_uids:
+                excluded["outside_target_uids"] += 1
                 continue
             if axon is None or not _is_serving(neuron):
+                excluded["not_serving"] += 1
                 continue
+            permit_holders += int(bool(getattr(neuron, "validator_permit", False)))
             candidates.append(
                 {
                     "uid": uid,
@@ -180,6 +188,13 @@ class ClaimsConsensusValidator:
                     "is_serving": True,
                     "registration_block": int(getattr(neuron, "registration_block", 0) or 0),
                 }
+            )
+        logger = getattr(self, "bt_logging", None)
+        if logger is not None:
+            logger.info(
+                "Consensus reviewer candidates policy=serving_independent_reviewers_v1 "
+                f"eligible={len(candidates)} permit_holders={permit_holders} "
+                + " ".join(f"excluded_{reason}={count}" for reason, count in excluded.items())
             )
         return candidates
 
