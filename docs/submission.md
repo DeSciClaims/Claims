@@ -6,6 +6,14 @@ Each round publishes its deadline block, allowed models, budgets, and other rule
 
 Entry qualification is owned by the backend. Check `/public/competition/entry-policy?network=testnet` for the policy for new rounds, and `/public/competition/rounds/{round_id}/entry-policy` for a round's immutable policy. A testnet waiver removes the prior-consensus-review requirement for package entry; hotkey registration, signed uploads, chain commitments, duplicate checks and team identity rules still apply. Mainnet requires two qualifying mainnet consensus rounds within the seven days preceding the deadline. Consensus reviewer qualification remains separate. Validators cannot request or override an entry waiver.
 
+Registered hotkeys serving a consensus-review endpoint may enter the reviewer
+candidate pool whether or not they hold an on-chain validator permit. The
+consensus validator excludes its own hotkey; the backend retains self-review,
+coldkey, funding-group and team independence checks and normal assignment
+rotation. Holding a permit gives no selection priority or qualification credit.
+Miners do not need a new registration when they acquire a permit. Selection is
+not guaranteed, and submitted reviews must still meet the qualification rules.
+
 1. Build the exact wheel or source archive you want evaluated, and record its SHA-256 and byte length.
 2. Prepare a `claims_competition_manifest_v1` manifest with its real package filename, entrypoint, declared models, team ID, included source, and production-use licence. See the [sample manifest](https://github.com/DeSciClaims/claims-miner-package/blob/main/examples/competition_manifest.json).
 3. Generate a random 32-byte salt. Send the manifest, package hash, size, salt, round ID, and network to `POST /miner/competition/uploads`. Upload the bytes to the returned private staging URL, then sign and send the same body to `POST /miner/competition/uploads/finalize`. The service verifies the bytes and stores a sealed receipt.
